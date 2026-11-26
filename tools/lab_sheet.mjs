@@ -1,31 +1,34 @@
 /**
- * SERPENT LAB — AAA Headless Metal GPU Diagnostic Contact-Sheet Generator (All 7 Scenarios)
- * Usage: node tools/lab_sheet.mjs [m4_aaa|m3_final|ui_snap|ui_e1|ui_hunt] [out.jpg]
+ * SERPENT LAB — Milestone 5 Hyper-Realism Diagnostic Contact-Sheet Generator (All 7 Scenarios + Hero UI Snaps)
+ * Usage: node tools/lab_sheet.mjs [m5_hyper|m4_aaa|ui_b1|ui_c1|ui_e1|ui_hunt] [out.jpg]
  */
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-const [, , preset = 'm4_aaa', outPath = `artifacts/lab/${preset}.jpg`] = process.argv;
+const [, , preset = 'm5_hyper', outPath = `artifacts/lab/${preset}.jpg`] = process.argv;
 mkdirSync(dirname(outPath), { recursive: true });
 const BASE = process.env.URL ?? 'http://localhost:4210/';
 const W = 800, H = 450;
 
+const M5_SHOTS = [
+  { label: '01 · A1 Paleocene Gorge: Planar Mirror River & Ferns', scenario: 'bough_coil', preset: 'A1_gorge', jaw: 0, play: 0.4 },
+  { label: '02 · B1 Hero Bough Coil: Moss, Mirror River & Bokeh', scenario: 'bough_coil', preset: 'B1_bough', jaw: 0, play: 0.6 },
+  { label: '03 · B1 3-Phase Ballistic Strike + Mid-Flight Jaw Flare', scenario: 'bough_coil', preset: 'B1_bough', strike: true, play: 0.56 },
+  { label: '04 · C1 Macro Skull: Baked Plates, Dual Cornea & Moss', scenario: 'macro_anatomy', headCam: [1.10, 0.06, 1.06, 33], jaw: 0, play: 0.35 },
+  { label: '05 · C1 Open Maw: Elevated Threat Gape & Wet Mucosa', scenario: 'macro_anatomy', headCam: [0.86, 0.03, 1.24, 35], jaw: 0.72, play: 0.55 },
+  { label: '06 · D1 River Haul: Mossy Boulder, Chin Drips & Mirror', scenario: 'river_emergence', preset: 'D1_emerge', jaw: 0, play: 1.1 },
+  { label: '07 · E1 Tight Constriction: Soft-Body Squish & Puddles', scenario: 'prey_constriction', preset: 'E1_mud', struggle: true, play: 0.85 },
+  { label: '08 · Hunt 2/4: Ballistic Strike + Velocity Spray/Mud', scenario: 'ambush_hunt', cam: { target: [-5.5, 0.72, 4.4], yaw: 0.20, pitch: 0.20, dist: 4.5, fov: 45 }, play: 3.45 },
+  { label: '09 · Hunt 3/4: Progressive Helical Whip-Wrap & Recoil', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.72, 4.3], yaw: 0.16, pitch: 0.20, dist: 3.9, fov: 44 }, play: 6.4 },
+  { label: '10 · Hunt 4/4: Coupled Squeeze + Mud Transfer Coat', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.70, 4.3], yaw: 0.14, pitch: 0.18, dist: 3.5, fov: 42 }, play: 9.6 },
+  { label: '11 · Root Slalom: Torque Slither + Sculpted Mud Furrow', scenario: 'root_slalom', cam: { target: [-3.4, 0.3, 5.2], yaw: 0.42, pitch: 0.32, dist: 8.0, fov: 48 }, play: 3.8 },
+  { label: '12 · F1 Understory: Fungi Log, Botanical Ferns & River', scenario: 'bough_coil', preset: 'F1_understory', play: 0.4 },
+];
+
 const PRESETS = {
-  m4_aaa: [
-    { label: '01 · Hunt 1/4: Stalk (Croc Hauls Onto Mud Bank)', scenario: 'ambush_hunt', cam: { target: [-4.6, 0.7, 5.1], yaw: 0.28, pitch: 0.24, dist: 6.4, fov: 48 }, play: 1.8 },
-    { label: '02 · Hunt 2/4: Ambush Strike + Mud Splash Burst', scenario: 'ambush_hunt', cam: { target: [-5.5, 0.75, 4.4], yaw: 0.20, pitch: 0.20, dist: 4.8, fov: 46 }, play: 3.75 },
-    { label: '03 · Hunt 3/4: Live Dynamic Multi-Coil Wrap', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.75, 4.3], yaw: 0.16, pitch: 0.22, dist: 4.1, fov: 44 }, play: 6.8 },
-    { label: '04 · Hunt 4/4: Reactive Peristaltic Constriction', scenario: 'ambush_hunt', cam: { target: [-5.65, 0.75, 4.35], yaw: 0.12, pitch: 0.22, dist: 3.75, fov: 44 }, play: 9.8 },
-    { label: '05 · C1 Macro Skull v2: Cranial Shields & Droplets', scenario: 'macro_anatomy', headCam: [1.18, 0.08, 1.12, 34], jaw: 0, play: 0.35 },
-    { label: '06 · C1 Kinetic Jaw Gape + Eyelid Rim & Fangs', scenario: 'macro_anatomy', headCam: [0.85, 0.06, 1.10, 36], jaw: 0.68, play: 0.25 },
-    { label: '07 · B1 Hero Bough Coil, Epiphytes & Ambush S-Neck', scenario: 'bough_coil', preset: 'B1_bough', jaw: 0, play: 0.6 },
-    { label: '08 · B1 Kinetic River Ambush Strike Lunge', scenario: 'bough_coil', preset: 'B1_bough', strike: true, play: 0.38 },
-    { label: '09 · D1 River Swim, Boulder Haul & Chin Drips', scenario: 'river_emergence', preset: 'D1_emerge', play: 1.0 },
-    { label: '10 · D1 Tea-Amber Shallow Tail Refraction & V-Wake', scenario: 'river_emergence', cam: { target: [0.2, 0.0, 5.2], yaw: -0.18, pitch: 0.42, dist: 7.4, fov: 48 }, play: 0.4 },
-    { label: '11 · Root Slalom: Anisotropic Slither + Wet Mud Trail', scenario: 'root_slalom', cam: { target: [-3.2, 0.3, 5.2], yaw: 0.45, pitch: 0.34, dist: 8.4, fov: 48 }, play: 3.8 },
-    { label: '12 · Tree Climb t=6s: Concertina Trunk -> Bough Wrap', scenario: 'tree_climb', cam: { target: [-1.4, 2.8, -1.4], yaw: 0.14, pitch: 0.04, dist: 9.8, fov: 50 }, play: 6.0 },
-  ],
+  m5_hyper: M5_SHOTS,
+  m4_aaa: M5_SHOTS,
 };
 
 const browser = await puppeteer.launch({
@@ -45,11 +48,14 @@ if (preset.startsWith('ui_')) {
   await page.waitForFunction('window.__lab && window.__lab.ready', { timeout: 60000 });
   await page.evaluate((p) => {
     const L = window.__lab;
-    if (p === 'ui_hunt') { L.scenario('ambush_hunt', true); L.play(3.75); }
-    else if (p === 'ui_e1') { L.scenario('prey_constriction', true); L.triggerStruggle(); L.play(0.8); }
+    if (p === 'ui_hunt') { L.scenario('ambush_hunt', true); L.play(3.45); }
+    else if (p === 'ui_e1') { L.scenario('prey_constriction', true); L.triggerStruggle(); L.play(0.85); }
+    else if (p === 'ui_d1') { L.scenario('river_emergence', true); L.play(1.1); L.preset('D1_emerge'); }
+    else if (p === 'ui_c1') { L.scenario('macro_anatomy', true); L.play(0.35); L.focusHead(1.10, 0.06, 1.06, 33); }
+    else if (p === 'ui_c1_gape') { L.scenario('macro_anatomy', true); L.setJaw(0.72); L.play(0.55); L.focusHead(0.86, 0.03, 1.24, 35); }
     else { L.scenario('bough_coil', true); L.play(0.8); }
   }, preset);
-  await page.screenshot({ path: outPath, type: 'jpeg', quality: 92 });
+  await page.screenshot({ path: outPath, type: 'jpeg', quality: 93 });
   console.log(`Wrote UI snapshot -> ${outPath}`);
   if (logs.length) { console.error(logs.join('\n')); process.exitCode = 1; }
   await browser.close();
@@ -81,9 +87,9 @@ for (const s of shots) {
     if (step.headCam) L.focusHead(...step.headCam);
     return L.state();
   }, s);
-  const b64 = await page.screenshot({ encoding: 'base64', type: 'jpeg', quality: 90 });
+  const b64 = await page.screenshot({ encoding: 'base64', type: 'jpeg', quality: 91 });
   panels.push({ label: s.label, st, dataUrl: `data:image/jpeg;base64,${b64}` });
-  console.log(`${s.label.padEnd(54)} | seg=${st.maxSegRatio.toFixed(3)}x pen=${st.maxSelfPen.toFixed(3)}/${st.maxBarkPen.toFixed(3)}/${st.maxPreyPen.toFixed(3)}`);
+  console.log(`${s.label.padEnd(56)} | seg=${st.maxSegRatio.toFixed(3)}x pen=${st.maxSelfPen.toFixed(3)}/${st.maxBarkPen.toFixed(3)}/${st.maxPreyPen.toFixed(3)}`);
 }
 
 const cols = 4, rows = Math.ceil(panels.length / cols), pw = 600, ph = 338, header = 42;
@@ -97,7 +103,7 @@ const b64 = await sp.evaluate(async ({ panels, cols, rows, pw, ph, header, prese
   ctx.fillStyle = '#e8ede6'; ctx.font = 'bold 16px Menlo, monospace';
   ctx.fillText(`SERPENT LAB  ·  ${preset.toUpperCase()}`, 14, 27);
   ctx.fillStyle = '#8fa396'; ctx.font = '12px Menlo, monospace';
-  ctx.fillText('AAA Pass: Ambush Hunt, Cranial Shields, Mud Trails & Splashes', cv.width - 490, 27);
+  ctx.fillText('M5 Hyper-Realism: Cranial Plates, Mirror River, Bokeh DoF & Soft-Body Squish', cv.width - 575, 27);
   for (let i = 0; i < panels.length; i++) {
     const p = panels[i];
     const img = new Image(); img.src = p.dataUrl; await img.decode();

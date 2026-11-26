@@ -59,8 +59,9 @@ vec3 sw_sky(vec3 d){
     cc = mix(cc, hor * 0.98, smoothstep(0.26, 0.0, y));
     float a = dens * smoothstep(-0.02, 0.07, y);
     col = mix(col, cc, a);
-    col += vec3(1.0, 0.88, 0.66) * pow(sd, 14.0) * (1.0 - a) * 2.6 * uBreak;
-    col += vec3(1.0, 0.93, 0.78) * pow(sd, 500.0) * (1.0 - a) * 16.0 * uBreak;
+    // Soft diffused Paleocene overcast amber sun-break (never a harsh 16.0 laser disc creating orange bokeh dots on water!)
+    col += vec3(1.0, 0.88, 0.66) * pow(sd, 12.0) * (1.0 - a) * 1.45 * uBreak;
+    col += vec3(1.0, 0.92, 0.76) * pow(sd, 48.0) * (1.0 - a) * 1.35 * uBreak;
   }
   return col;
 }

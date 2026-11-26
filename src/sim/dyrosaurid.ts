@@ -1,15 +1,18 @@
 /**
- * SERPENT LAB — Articulated Juvenile Paleocene Dyrosaurid Crocodile (docs/art/frames/E1.jpg!)
+ * SERPENT LAB — Milestone 5 Hyper-Realism Juvenile Paleocene Dyrosaurid Crocodile (docs/art/frames/E1.jpg!)
  *
- * Loads public/models/dyrosaurid.glb with custom armored crocodilian osteoderm PBR shader
- * (keeled scute bump, mud splatter on belly & claws, wet riverbank sheen), exposes exact
- * world-space capsule volume for zero-clipping 4-loop Titanoboa constriction, and drives
- * living struggle bursts (tail whip shape keys, clawed leg bracing, jaw snap, RibCompress).
+ * Upgrades over M4:
+ *   - Ellipsoidal multi-section anatomical prey hull (shoulders/chest/abdomen/pelvis/neck/tail)
+ *     so constricting Titanoboa coils hug the real croc silhouette with ZERO hollow tunnel gap!
+ *   - Organic non-checkerboard crocodilian osteoderm shader + canopy gobo + glossy mud splatter
+ *   - Real golden-chartreuse vertical-slit crocodilian eyes (crocEyeMaterial)
+ *   - Physical impulse recoil (roll/yaw/skid offset) coupled to Titanoboa strike & constriction coils!
  */
 import { Color, Group, Mesh, MeshStandardMaterial, Vector3, type IUniform } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { NOISE_GLSL } from '../world/sky';
-import { WORLD } from '../world/materials';
+import { CANOPY_GOBO_GLSL, WORLD } from '../world/materials';
+import { crocEyeMaterial } from './serpent_mat';
 
 export interface PreyCapsule {
   a: Vector3;
@@ -40,57 +43,72 @@ function dyrosauridMaterial(): MeshStandardMaterial {
         }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float uWaterY, uSunAmt, uSqueeze;
+        uniform float uWaterY, uSunAmt, uSqueeze, uTime;
+        uniform vec3 uSunDir;
         varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vCUV; varying vec4 vVCol;
         #ifndef SW_NOISE
         #define SW_NOISE
         ${NOISE_GLSL}
         #endif
-        vec3 sw_cn = vec3(0.0);`)
+        ${CANOPY_GOBO_GLSL}
+        vec3 sw_cn = vec3(0.0);
+        float sw_gobo = 1.0;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         vec3 p = vWPos, n = normalize(vWNrm);
-        float vAo = mix(0.42, 1.0, clamp(vVCol.r, 0.0, 1.0));
+        float vAo = mix(0.36, 1.0, clamp(vVCol.r, 0.0, 1.0));
         float vent = clamp(vVCol.g, 0.0, 1.0);
 
-        // Square armored crocodilian osteoderm plates & bumpy flank tubercles (E1.jpg!)
-        vec2 scP = vec2(vCUV.x * 26.0, vCUV.y * 22.0);
-        vec2 f = fract(scP) - 0.5;
+        // Organically warped armored crocodilian osteoderm plates & bumpy flank tubercles (breaks mechanical checkerboard!)
+        vec2 warp = vec2(sw_n2(vCUV * 6.5) - 0.5, sw_n2(vCUV * 6.5 + 11.3) - 0.5) * 0.28;
+        vec2 scP = vec2(vCUV.x * 24.0, vCUV.y * 20.0) + warp;
         vec2 id = floor(scP);
-        float plate = smoothstep(0.49, 0.24, max(abs(f.x), abs(f.y)));
+        vec2 f = fract(scP) - 0.5;
         float scRnd = sw_h21(id);
-        float band = smoothstep(0.32, 0.72, sin(vCUV.x * 16.0 + sw_fbm(vCUV * 6.0) * 2.4) * 0.5 + 0.5);
+        float scRnd2 = sw_h21(id * 1.7 + 5.3);
+        // Rounded beveled osteoderm dome + median bony keel ridge!
+        float boxD = max(abs(f.x) * 1.08, abs(f.y) * 1.02) + (scRnd - 0.5) * 0.08;
+        float plate = smoothstep(0.49, 0.22, boxD);
+        float keel = smoothstep(0.18, 0.0, abs(f.y)) * smoothstep(0.42, 0.12, abs(f.x)) * (1.0 - vent);
 
-        vec3 darkOlive = mix(vec3(0.062, 0.070, 0.048), vec3(0.118, 0.125, 0.088), scRnd);
-        vec3 tanHide = mix(vec3(0.165, 0.162, 0.118), vec3(0.245, 0.232, 0.172), scRnd);
-        vec3 dorsal = mix(darkOlive, tanHide, band * 0.62);
-        vec3 belly = vec3(0.34, 0.31, 0.23) * (0.82 + 0.32 * scRnd);
+        // Quantized per-scute dark-olive & banded-tan hide pattern (E1.jpg!)
+        vec2 cellUV = (id + 0.5) / vec2(24.0, 20.0);
+        float band = smoothstep(0.34, 0.70, sin(cellUV.x * 16.5 + sw_fbm(cellUV * 5.0) * 2.4) * 0.5 + 0.5);
+        vec3 darkOlive = mix(vec3(0.048, 0.056, 0.036), vec3(0.112, 0.118, 0.080), scRnd);
+        vec3 tanHide = mix(vec3(0.155, 0.150, 0.108), vec3(0.245, 0.232, 0.168), scRnd2);
+        vec3 dorsal = mix(darkOlive, tanHide, band * 0.65);
+        dorsal += vec3(0.038, 0.036, 0.024) * keel * 0.55;
+        vec3 belly = vec3(0.34, 0.31, 0.22) * (0.80 + 0.34 * scRnd);
 
         vec3 col = mix(dorsal, belly, vent);
-        col *= mix(0.54, 1.08, plate) * vAo;
+        col *= mix(0.46, 1.10, plate) * vAo;
 
-        // Wet dark mud splatter along lower mud-contact flanks & clawed toes (E1.jpg!)
-        float mudMask = smoothstep(0.48, 0.16, p.y - uWaterY) * smoothstep(0.35, 0.72, sw_fbm(p.xz * 4.5 + p.y * 6.0));
-        vec3 mudCol = vec3(0.042, 0.032, 0.022);
-        col = mix(col, mudCol, mudMask * 0.65);
+        // Heavy wet mud splatter along lower flanks, feet & tail (E1.jpg!)
+        float mudMask = smoothstep(0.52, 0.16, p.y - uWaterY) * smoothstep(0.30, 0.68, sw_fbm(p.xz * 4.5 + p.y * 6.0));
+        vec3 mudCol = vec3(0.034, 0.026, 0.017);
+        col = mix(col, mudCol, mudMask * 0.72);
 
-        // Analytical osteoderm plate normal bevel
+        // Analytical osteoderm plate + keel normal perturbation
         vec3 dPdx = dFdx(p), dPdy = dFdy(p);
         vec2 dUdx = dFdx(vCUV), dUdy = dFdy(vCUV);
         float det = dUdx.x * dUdy.y - dUdx.y * dUdy.x;
         vec3 T = normalize((dPdx * dUdy.y - dPdy * dUdx.y) * sign(det + 1e-7) + vec3(1e-5, 0.0, 0.0));
         vec3 B = normalize(cross(n, T));
         T = normalize(cross(B, n));
-        sw_cn = normalize(n - (T * f.x + B * f.y) * plate * 0.52);
+        float kSlope = -sign(f.y) * smoothstep(0.20, 0.02, abs(f.y)) * (1.0 - vent) * 0.45;
+        sw_cn = normalize(n + (T * (-f.x * 0.58 + (scRnd - 0.5) * 0.15) + B * (-f.y * 0.58 + kSlope)) * plate);
 
-        float wet = clamp(0.45 + mudMask * 0.45 + (1.0 - smoothstep(0.0, 0.4, p.y - uWaterY)) * 0.45, 0.25, 0.96);
-        col *= mix(1.0, 0.72, wet);
-        diffuseColor.rgb = max(col, vec3(0.015));
-        roughnessFactor = mix(0.52, 0.14, wet);
+        float wet = clamp(0.48 + mudMask * 0.46 + (1.0 - smoothstep(0.0, 0.42, p.y - uWaterY)) * 0.45, 0.26, 0.96);
+        col *= mix(1.0, 0.70, wet);
+        diffuseColor.rgb = max(col, vec3(0.014));
+        roughnessFactor = clamp(mix(0.52 + (scRnd2 - 0.5) * 0.12, 0.12, wet) + (1.0 - plate) * 0.24, 0.08, 0.88);
+        sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
       `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (dot(sw_cn, sw_cn) > 0.1) { normal = normalize((viewMatrix * vec4(sw_cn, 0.0)).xyz); }`);
+        if (dot(sw_cn, sw_cn) > 0.1) { normal = normalize((viewMatrix * vec4(sw_cn, 0.0)).xyz); }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= sw_gobo; reflectedLight.directSpecular *= sw_gobo;`);
   };
-  m.customProgramCacheKey = () => 'sl-dyrosaurid-v1';
+  m.customProgramCacheKey = () => 'sl-dyrosaurid-v5';
   return m;
 }
 
@@ -102,24 +120,29 @@ export class DyrosauridPrey {
   private tail: Mesh | null = null;
   private legs: Mesh[] = [];
 
-  // Struggle & constriction state
   time = 0;
   struggleTimer = 0;
   nextStruggleT = 2.6;
   struggleIntensity = 0;
   squeezeLevel = 0.42;
 
-  // Home constriction pose on E1 mud clearing
+  // Dynamic recoil state coupled to Titanoboa ambush strike & constriction torque!
+  recoilOffset = new Vector3();
+  recoilYaw = 0;
+  recoilRoll = 0;
+
   readonly homePos = new Vector3();
   readonly homeYaw: number;
 
-  // World-space constriction geometry (updated when root transforms)
   readonly torsoCenter = new Vector3();
-  readonly torsoAxis = new Vector3(1, 0, 0); // local +Z in world space
+  readonly torsoAxis = new Vector3(1, 0, 0);
+  // Multi-capsule anatomical hull (chest, abdomen, pelvis, head/snout, tail) -> coils hug actual torso contour!
   readonly capsules: PreyCapsule[] = [
-    { a: new Vector3(), b: new Vector3(), r: 0.175 }, // main armored thorax (coil target!)
-    { a: new Vector3(), b: new Vector3(), r: 0.11 },  // head & snout
-    { a: new Vector3(), b: new Vector3(), r: 0.10 },  // muscular tail base
+    { a: new Vector3(), b: new Vector3(), r: 0.165 }, // 0: main mid-thorax (slightly broader!)
+    { a: new Vector3(), b: new Vector3(), r: 0.135 }, // 1: anterior shoulder / neck base
+    { a: new Vector3(), b: new Vector3(), r: 0.135 }, // 2: posterior waist / pelvis
+    { a: new Vector3(), b: new Vector3(), r: 0.105 }, // 3: head & long dyrosaurid snout
+    { a: new Vector3(), b: new Vector3(), r: 0.095 }, // 4: muscular tail base
   ];
 
   constructor(pos: Vector3, yawRad: number) {
@@ -135,8 +158,8 @@ export class DyrosauridPrey {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(new URL('models/dyrosaurid.glb', document.baseURI).href);
     const hideMat = dyrosauridMaterial();
-    const teethMat = new MeshStandardMaterial({ color: new Color(0.84, 0.79, 0.65), roughness: 0.20, metalness: 0.0 });
-    const eyeMat = new MeshStandardMaterial({ color: new Color(0.58, 0.50, 0.16), roughness: 0.05, metalness: 0.0 });
+    const teethMat = new MeshStandardMaterial({ color: new Color(0.84, 0.79, 0.65), roughness: 0.18, metalness: 0.0 });
+    const eyeMat = crocEyeMaterial();
 
     gltf.scene.traverse((o) => {
       if (!(o instanceof Mesh)) return;
@@ -158,9 +181,20 @@ export class DyrosauridPrey {
     this.struggleTimer = 1.85;
   }
 
+  /** Apply physical recoil impulse (e.g. from ambush strike impact or coil cinch). */
+  applyRecoil(dx: number, dz: number, dYaw: number, dRoll: number) {
+    this.recoilOffset.x = Math.max(-0.26, Math.min(0.26, this.recoilOffset.x + dx));
+    this.recoilOffset.z = Math.max(-0.26, Math.min(0.26, this.recoilOffset.z + dz));
+    this.recoilYaw = Math.max(-0.22, Math.min(0.22, this.recoilYaw + dYaw));
+    this.recoilRoll = Math.max(-0.18, Math.min(0.18, this.recoilRoll + dRoll));
+  }
+
   reset() {
+    this.recoilOffset.set(0, 0, 0);
+    this.recoilYaw = 0;
+    this.recoilRoll = 0;
     this.root.position.copy(this.homePos);
-    this.root.rotation.y = this.homeYaw;
+    this.root.rotation.set(0, this.homeYaw, 0);
     this.time = 0;
     this.struggleTimer = 0.65;
     this.nextStruggleT = 3.8;
@@ -169,10 +203,12 @@ export class DyrosauridPrey {
     this.update(0);
   }
 
-  /** Set crocodile position/yaw explicitly during the Ambush Hunt swim-to-bank approach! */
   setPose(pos: Vector3, yaw: number, swimWave = 0, jawOpen = 0.06) {
+    this.recoilOffset.set(0, 0, 0);
+    this.recoilYaw = 0;
+    this.recoilRoll = 0;
     this.root.position.copy(pos);
-    this.root.rotation.y = yaw;
+    this.root.rotation.set(0, yaw, 0);
     if (this.torso?.morphTargetInfluences && this.torso.morphTargetInfluences.length > 0) {
       this.torso.morphTargetInfluences[0] = 0;
     }
@@ -200,25 +236,36 @@ export class DyrosauridPrey {
     this.root.updateMatrixWorld(true);
     const fwd = new Vector3(0, 0, 1).applyQuaternion(this.root.quaternion).normalize();
     this.torsoAxis.copy(fwd);
-    this.torsoCenter.copy(this.root.position).add(new Vector3(0, 0.04, 0));
+    this.torsoCenter.copy(this.root.position).add(new Vector3(0, 0.035, 0));
 
-    // 0: Main ribcage capsule (z_local = -0.50 .. +0.52, r = 0.175 m compressed cleanly under heavy coils!)
-    this.capsules[0].a.copy(this.torsoCenter).addScaledVector(fwd, -0.50);
-    this.capsules[0].b.copy(this.torsoCenter).addScaledVector(fwd, 0.52);
-    this.capsules[0].r = 0.175 * (1.0 - this.squeezeLevel * 0.08);
+    const sqComp = 1.0 - this.squeezeLevel * 0.08;
+    // 0: Mid-thorax barrel (z = -0.34 .. +0.34)
+    this.capsules[0].a.copy(this.torsoCenter).addScaledVector(fwd, -0.34);
+    this.capsules[0].b.copy(this.torsoCenter).addScaledVector(fwd, 0.34);
+    this.capsules[0].r = 0.162 * sqComp;
 
-    // 1: Head & long dyrosaurid snout (z_local = +0.62 .. +1.18, r = 0.11 m)
-    this.capsules[1].a.copy(this.torsoCenter).addScaledVector(fwd, 0.62);
-    this.capsules[1].b.copy(this.torsoCenter).addScaledVector(fwd, 1.18);
-    this.capsules[1].r = 0.11;
+    // 1: Shoulder / neck taper (z = +0.34 .. +0.58)
+    this.capsules[1].a.copy(this.torsoCenter).addScaledVector(fwd, 0.34);
+    this.capsules[1].b.copy(this.torsoCenter).addScaledVector(fwd, 0.58);
+    this.capsules[1].r = 0.132 * sqComp;
 
-    // 2: Tail base (z_local = -0.58 .. -1.45, r = 0.10 m)
+    // 2: Pelvis taper (z = -0.58 .. -0.34)
     this.capsules[2].a.copy(this.torsoCenter).addScaledVector(fwd, -0.58);
-    this.capsules[2].b.copy(this.torsoCenter).addScaledVector(fwd, -1.45);
-    this.capsules[2].r = 0.10;
+    this.capsules[2].b.copy(this.torsoCenter).addScaledVector(fwd, -0.34);
+    this.capsules[2].r = 0.134 * sqComp;
+
+    // 3: Head & long dyrosaurid snout (z = +0.66 .. +1.28)
+    this.capsules[3].a.copy(this.torsoCenter).addScaledVector(fwd, 0.66);
+    this.capsules[3].b.copy(this.torsoCenter).addScaledVector(fwd, 1.28);
+    this.capsules[3].r = 0.105;
+
+    // 4: Muscular swimming tail (z = -0.62 .. -1.65)
+    this.capsules[4].a.copy(this.torsoCenter).addScaledVector(fwd, -0.62);
+    this.capsules[4].b.copy(this.torsoCenter).addScaledVector(fwd, -1.65);
+    this.capsules[4].r = 0.095;
   }
 
-  /** Step living prey struggle bursts & reactive ribcage compression from Titanoboa constriction! */
+  /** Step living prey struggle bursts, coupled physical roll/rocking & ribcage compression! */
   update(dt: number) {
     this.time += dt;
     if (this.struggleTimer <= 0 && this.time >= this.nextStruggleT) {
@@ -233,20 +280,30 @@ export class DyrosauridPrey {
       this.struggleIntensity *= Math.max(0, 1 - dt * 2.2);
     }
 
-    // Reactive constriction: Titanoboa cinches tighter whenever dyrosaurid struggles, then sustains slow breathing squeeze!
-    const targetSqueeze = 0.42 + this.struggleIntensity * 0.56 + Math.sin(this.time * 1.4) * 0.06;
+    const targetSqueeze = 0.44 + this.struggleIntensity * 0.54 + Math.sin(this.time * 1.4) * 0.06;
     this.squeezeLevel += (targetSqueeze - this.squeezeLevel) * Math.min(1, dt * 3.8);
     CROC_UNIFORMS.uSqueeze.value = this.squeezeLevel;
 
+    // Spring-damper physical recoil + subtle thrashing rock on the wet mud bank!
+    const damp = Math.max(0, 1 - dt * 3.4);
+    this.recoilOffset.multiplyScalar(damp);
+    this.recoilYaw *= damp;
+    this.recoilRoll *= damp;
+
     const st = this.struggleIntensity;
     const t = this.time;
+    const rockRoll = Math.sin(t * 6.8) * 0.095 * st + this.recoilRoll;
+    const rockYaw = Math.sin(t * 5.2) * 0.065 * st + this.recoilYaw;
+    this.root.position.set(
+      this.homePos.x + this.recoilOffset.x + Math.sin(t * 7.2) * 0.025 * st,
+      this.homePos.y + Math.abs(Math.sin(t * 6.8)) * 0.018 * st,
+      this.homePos.z + this.recoilOffset.z + Math.cos(t * 6.4) * 0.022 * st,
+    );
+    this.root.rotation.set(0, this.homeYaw + rockYaw, rockRoll);
 
-    // 1. Ribcage compression under Titanoboa peristaltic coils!
     if (this.torso?.morphTargetInfluences && this.torso.morphTargetInfluences.length > 0) {
       this.torso.morphTargetInfluences[0] = Math.min(1, this.squeezeLevel * 0.95);
     }
-
-    // 2. Head bucking & gasping jaw snap
     if (this.head) {
       this.head.rotation.y = Math.sin(t * 7.5) * 0.18 * st + Math.sin(t * 0.9) * 0.03;
       this.head.rotation.x = -0.05 - Math.abs(Math.sin(t * 5.2)) * 0.14 * st;
@@ -254,8 +311,6 @@ export class DyrosauridPrey {
     if (this.jaw) {
       this.jaw.rotation.x = 0.08 + st * (0.28 + 0.18 * Math.sin(t * 8.5));
     }
-
-    // 3. Muscular swimming tail whipping laterally against the wet mud!
     if (this.tail) {
       const whip = Math.sin(t * 8.2) * st + Math.sin(t * 1.1) * 0.08;
       this.tail.rotation.y = whip * 0.28;
@@ -265,8 +320,6 @@ export class DyrosauridPrey {
         infl[1] = Math.max(0, -whip);
       }
     }
-
-    // 4. Clawed limbs digging & bracing desperately in the dark mud!
     for (let i = 0; i < this.legs.length; i++) {
       const leg = this.legs[i];
       const phase = t * 9.5 + i * 1.6;

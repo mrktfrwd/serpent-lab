@@ -4,7 +4,7 @@ A standalone real-time WebGL2 creature biomechanics & wildlife cinematography st
 
 Built with **TypeScript + Three.js (`0.181`) + WebGL2 + Vite 7 + Blender 4.2** — targeting `< 16 ms/frame` at 1080p on Apple M4 Metal with zero game loop attached.
 
-![Serpent Lab AAA Diagnostic Sheet](artifacts/lab/m4_aaa.jpg)
+![Serpent Lab M5 Hyper-Realism Diagnostic Sheet](artifacts/lab/m5_hyper.jpg)
 
 ---
 

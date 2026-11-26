@@ -1,10 +1,11 @@
 """
-SERPENT LAB — Hero Paleocene Buttressed Bald-Cypress (cypress.glb) & Fallen Fungi Log (fallen_log.glb)
-Matches docs/art/frames/A1.jpg, B1.jpg, and F1.jpg:
-  - Deeply fluted ancient cypress trunk with 7 buttressed roots & emergent river root knees
-  - Thick, climbable overhanging bough spanning the river channel (+ exact spine exported to cypress_path.json)
-  - Secondary upper canopy limbs + hanging bark knots + baked BVH vertex AO (RGB) & moss mask (A) in COLOR_0
-  - Decaying weathered copper-brown fallen log crusted with shingled shelf fungi (F1.jpg)
+SERPENT LAB — Milestone 5 Hyper-Realism Paleocene Bald-Cypress (cypress.glb) & Fallen Fungi Log (fallen_log.glb)
+Upgrades over M4 (matching docs/art/frames/A1.jpg, B1.jpg, C1.jpg, F1.jpg):
+  - Higher-res deeply furrowed overhanging bough (ring_n=32, deeper bark fissures & mossy burls for C1/B1 macro!)
+  - Replaced uniform smooth cone root knees with 9 organically clustered, gnarly, asymmetrically bent bald-cypress
+    pneumatophores with knobbly crowns & fluted root-web bases
+  - Preserves exact cypress_path.json trunk & bough spline coordinates so Titanoboa climb/coil math stays calibrated!
+  - Relative derived output paths
 
 Run: /Users/joeasare/.local/bin/blender -b -P tools/blender/cypress.py
 """
@@ -15,11 +16,13 @@ import random
 import bpy
 import bmesh
 import numpy as np
-from mathutils import Vector, Matrix
-from mathutils.noise import noise, multi_fractal
+from mathutils import Vector
+from mathutils.noise import noise
 from mathutils.bvhtree import BVHTree
 
-OUT_DIR = "/Users/joeasare/3d-pipeline/serpent-lab/public/models"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+OUT_DIR = os.path.join(ROOT_DIR, "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
 rng = random.Random(60000000)
 
@@ -50,7 +53,7 @@ def catmull_rom(pts, segs):
     return res
 
 
-def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, bark_amp=0.04, cap_end=True, twist=0.35):
+def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, bark_amp=0.04, cap_end=True, twist=0.35, ridge_freq=14.0):
     """Sweep a deeply furrowed, fluted organic bark tube along a 3D spine."""
     n = len(spine)
     rings = []
@@ -71,15 +74,15 @@ def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, b
             ang = (j / ring_n) * math.tau
             c, s = math.cos(ang), math.sin(ang)
             rad_dir = nrm * c + b * s
-            # Longitudinal buttress flutes (strongest near base) + spiral grain twist + coarse bark fissures
             flute = math.sin(ang * flute_freq + u * twist * 6.0) * flute_amp * ((1.0 - u) ** 1.4)
             flute2 = math.cos(ang * (flute_freq * 2 - 1) - u * 4.0) * flute_amp * 0.35 * ((1.0 - u) ** 1.2)
-            # Multi-scale anisotropic bark fissures stretched along trunk axis
-            q = p * 0.85 + rad_dir * 0.5
-            furrow = math.sin(ang * 14.0 + noise(q * 1.4) * 4.5 + u * 8.0) * 0.5 + 0.5
-            fissure = (furrow ** 1.6 - 0.38) * bark_amp
-            knot = max(0.0, noise(p * 1.1 + Vector((3.1, 7.4, 1.9))) - 0.35) * bark_amp * 2.4
-            r = max(0.03, r0 * (1.0 + flute + flute2) + fissure + knot)
+            q = p * 0.92 + rad_dir * 0.55
+            # Deep sharp split-bark ridges + secondary flaky plates (breaks cylinder silhouette in B1/C1!)
+            furrow = abs(math.sin(ang * ridge_freq * 0.5 + noise(q * 1.45) * 4.2 + u * 9.0))
+            fissure = (furrow ** 0.72 - 0.52) * bark_amp * 1.35
+            slab = noise(p * 2.2 + rad_dir * 1.4) * bark_amp * 0.55
+            knot = max(0.0, noise(p * 1.15 + Vector((3.1, 7.4, 1.9))) - 0.32) * bark_amp * 2.6
+            r = max(0.025, r0 * (1.0 + flute + flute2) + fissure + slab + knot)
             v = bm.verts.new(p + rad_dir * r)
             ring.append(v)
         rings.append(ring)
@@ -93,7 +96,7 @@ def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, b
             except ValueError:
                 pass
     if cap_end and len(rings) > 0:
-        c_tip = bm.verts.new(spine[-1] + (spine[-1] - spine[-2]).normalized() * radii[-1] * 0.4)
+        c_tip = bm.verts.new(spine[-1] + (spine[-1] - spine[-2]).normalized() * radii[-1] * 0.35)
         last = rings[-1]
         for j in range(ring_n):
             jn = (j + 1) % ring_n
@@ -105,7 +108,6 @@ def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, b
 
 
 def bake_ao_and_moss(obj, moss_bias=0.0):
-    """Bake real Blender BVH hemisphere AO into COLOR_0 RGB and upward moss mask into COLOR_0 A."""
     mesh = obj.data
     bm = bmesh.new()
     bm.from_mesh(mesh)
@@ -113,14 +115,12 @@ def bake_ao_and_moss(obj, moss_bias=0.0):
     bm.faces.ensure_lookup_table()
     bvh = BVHTree.FromBMesh(bm)
 
-    # Create UV & COLOR_0 cleanly before writing (never invalidate Python attribute refs!)
     if not mesh.uv_layers:
         mesh.uv_layers.new(name="UVMap")
     if "COLOR_0" in mesh.color_attributes:
         mesh.color_attributes.remove(mesh.color_attributes["COLOR_0"])
     col_attr = mesh.color_attributes.new(name="COLOR_0", type="BYTE_COLOR", domain="CORNER")
 
-    # Golden-spiral hemisphere dirs (20 rays per vertex)
     dirs = []
     n_rays = 20
     golden = math.pi * (3.0 - math.sqrt(5.0))
@@ -148,15 +148,13 @@ def bake_ao_and_moss(obj, moss_bias=0.0):
                 occ += 1.0 - min(1.0, hit[3] / 2.8) * 0.72
         ao = max(0.16, min(1.0, 1.0 - (occ / n_rays) * 0.92))
         v_ao[i] = ao
-        # Note: in Blender Z is up (converted to +Y on glTF export!)
         n_up = max(0.0, n.z)
         m_noise = noise(p * 0.65 + Vector((1.7, -2.3, 4.1))) * 0.5 + 0.5
-        moss = max(0.0, min(1.0, (n_up * 1.15 - 0.28 + m_noise * 0.42 + moss_bias) * (0.45 + 0.55 * ao)))
+        moss = max(0.0, min(1.0, (n_up * 1.18 - 0.24 + m_noise * 0.44 + moss_bias) * (0.45 + 0.55 * ao)))
         v_moss[i] = moss
 
     bm.free()
 
-    # Fill corner UVs (triplanar-friendly) and COLOR_0 via foreach_set
     n_loops = len(mesh.loops)
     v_idx = np.empty(n_loops, dtype=np.int32)
     mesh.loops.foreach_get("vertex_index", v_idx)
@@ -168,7 +166,6 @@ def bake_ao_and_moss(obj, moss_bias=0.0):
     rgba[:, 3] = v_moss[v_idx]
     col_attr.data.foreach_set("color", rgba.ravel())
 
-    # Simple cylindrical UVs as clean fallback
     uvs = np.empty((n_loops, 2), dtype=np.float32)
     cos_arr = np.empty(n_verts * 3, dtype=np.float32)
     mesh.vertices.foreach_get("co", cos_arr)
@@ -182,12 +179,7 @@ def build_cypress():
     clear_scene()
     bm = bmesh.new()
 
-    # Remember: Blender Z-up -> glTF exporter automatically converts (X, Y, Z) -> (X, Z, -Y)!
-    # So to place the overhanging bough extending in glTF +X, +Y(up), +Z(forward toward camera):
-    # Blender +X = glTF +X, Blender +Z = glTF +Y (up), Blender -Y = glTF +Z!
-    # Tree base is at local origin (0, 0, 0), placed in world at (-5.6, 0.25, -1.8) in Three.js!
-
-    # 1. Massive fluted ancient cypress trunk (z = -1.8 .. 14.8 m)
+    # 1. Massive fluted ancient cypress trunk (identical spline -> identical physics!)
     trunk_ctrl = [
         Vector((0.0, 0.0, -1.8)),
         Vector((0.05, 0.04, 0.6)),
@@ -203,10 +195,9 @@ def build_cypress():
         flare = 1.15 * ((1.0 - min(1.0, u * 3.1)) ** 2.1)
         r = 0.96 * (1.0 - 0.48 * u) + flare
         trunk_rad.append(r)
-    add_organic_tube(bm, trunk_pts, trunk_rad, ring_n=28, flute_amp=0.26, flute_freq=7, bark_amp=0.055, cap_end=True, twist=0.45)
+    add_organic_tube(bm, trunk_pts, trunk_rad, ring_n=32, flute_amp=0.28, flute_freq=7, bark_amp=0.062, cap_end=True, twist=0.48)
 
-    # 2. Hero climbable overhanging river bough (sweeps from trunk +X over the flowing river channel!)
-    # In glTF coords: starts at (0.55, 2.55, 0.15) -> reaches out to (+10.2, 4.35, 1.8)
+    # 2. Hero climbable overhanging river bough (higher res + gnarlier split bark ridges for B1 & C1 macro!)
     bough_ctrl = [
         Vector((0.35, -0.08, 2.35)),
         Vector((2.15, -0.35, 2.78)),
@@ -215,21 +206,25 @@ def build_cypress():
         Vector((9.35, -1.45, 4.45)),
         Vector((10.95, -1.75, 5.65)),
     ]
-    bough_pts = catmull_rom(bough_ctrl, 10)
-    bough_rad = [0.62 * (1.0 - 0.72 * (i / (len(bough_pts) - 1)) ** 0.85) for i in range(len(bough_pts))]
-    add_organic_tube(bm, bough_pts, bough_rad, ring_n=22, flute_amp=0.08, flute_freq=5, bark_amp=0.042, cap_end=True, twist=0.7)
+    bough_pts_path = catmull_rom(bough_ctrl, 10)
+    bough_rad_path = [0.62 * (1.0 - 0.72 * (i / (len(bough_pts_path) - 1)) ** 0.85) for i in range(len(bough_pts_path))]
 
-    # Sub-branch forking off the hero bough (frames B1/A1 silhouette cleanly)
+    # Render mesh uses denser 16-subdivision spine + 32 radial segments for razor-crisp close-up bark relief!
+    bough_pts_hi = catmull_rom(bough_ctrl, 16)
+    bough_rad_hi = [0.62 * (1.0 - 0.72 * (i / (len(bough_pts_hi) - 1)) ** 0.85) for i in range(len(bough_pts_hi))]
+    add_organic_tube(bm, bough_pts_hi, bough_rad_hi, ring_n=32, flute_amp=0.09, flute_freq=6, bark_amp=0.056, cap_end=True, twist=0.75, ridge_freq=18.0)
+
+    # Sub-branch forking off the hero bough
     fork_ctrl = [
         Vector((6.4, -0.92, 3.55)),
         Vector((7.8, -0.25, 4.45)),
         Vector((9.4, 0.45, 5.55)),
     ]
-    fork_pts = catmull_rom(fork_ctrl, 6)
+    fork_pts = catmull_rom(fork_ctrl, 8)
     fork_rad = [0.24 * (1.0 - 0.72 * (i / (len(fork_pts) - 1))) for i in range(len(fork_pts))]
-    add_organic_tube(bm, fork_pts, fork_rad, ring_n=12, flute_amp=0.04, flute_freq=4, bark_amp=0.024, cap_end=True)
+    add_organic_tube(bm, fork_pts, fork_rad, ring_n=14, flute_amp=0.05, flute_freq=4, bark_amp=0.030, cap_end=True)
 
-    # 3. Secondary upper canopy boughs (framing misty sky in A1)
+    # 3. Secondary upper canopy boughs
     canopy_defs = [
         ([Vector((-0.1, -0.1, 4.6)), Vector((-2.4, -1.5, 6.2)), Vector((-4.8, -2.9, 8.1))], 0.42),
         ([Vector((0.0, 0.05, 6.4)), Vector((2.6, 1.8, 8.2)), Vector((5.4, 3.4, 10.1))], 0.38),
@@ -239,40 +234,52 @@ def build_cypress():
     for ctrl, r_start in canopy_defs:
         pts = catmull_rom(ctrl, 6)
         rads = [r_start * (1.0 - 0.76 * (i / (len(pts) - 1))) for i in range(len(pts))]
-        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.06, flute_freq=4, bark_amp=0.03, cap_end=True)
+        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.06, flute_freq=4, bark_amp=0.032, cap_end=True)
 
-    # 4. Seven gnarled buttress roots plunging down the bank & into the river edge (A1!)
+    # 4. Seven gnarled buttress roots plunging down the bank & into the river edge
     root_angles = [-0.25, 0.35, 0.98, 1.72, 2.55, 3.45, 4.65]
     for idx, ang in enumerate(root_angles):
-        reach = 3.4 + (idx % 3) * 0.95
+        reach = 3.5 + (idx % 3) * 0.95
         ca, sa = math.cos(ang), math.sin(ang)
-        wiggle = (1 if idx % 2 == 0 else -1) * 0.45
+        wiggle = (1 if idx % 2 == 0 else -1) * 0.48
         ctrl = [
-            Vector((ca * 0.75, sa * 0.75, 2.15 + (idx % 2) * 0.35)),
-            Vector((ca * (reach * 0.42) - sa * wiggle * 0.3, sa * (reach * 0.42) + ca * wiggle * 0.3, 0.75)),
+            Vector((ca * 0.75, sa * 0.75, 2.20 + (idx % 2) * 0.35)),
+            Vector((ca * (reach * 0.42) - sa * wiggle * 0.3, sa * (reach * 0.42) + ca * wiggle * 0.3, 0.72)),
             Vector((ca * (reach * 0.78) + sa * wiggle * 0.5, sa * (reach * 0.78) - ca * wiggle * 0.5, -0.18)),
             Vector((ca * reach, sa * reach, -1.05)),
         ]
-        pts = catmull_rom(ctrl, 6)
+        pts = catmull_rom(ctrl, 7)
         rads = [0.44 * (1.0 - 0.72 * (i / (len(pts) - 1))) for i in range(len(pts))]
-        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.14, flute_freq=4, bark_amp=0.036, cap_end=True)
+        add_organic_tube(bm, pts, rads, ring_n=16, flute_amp=0.16, flute_freq=4, bark_amp=0.042, cap_end=True)
 
-    # 5. Classic bald-cypress pneumatophore root knees poking up at the river edge (A1!)
+    # 5. Organic gnarled bald-cypress pneumatophore root-knee clusters (varied heights, humped elbows, fluted wet bases!)
     knees = [
-        (3.15, -0.95, 1.35, 0.22),
-        (3.65, -1.55, 0.92, 0.16),
-        (2.85, 0.75, 1.05, 0.19),
-        (3.45, 1.35, 0.72, 0.14),
-        (2.35, -2.25, 1.15, 0.18),
+        # (kx, ky, height, base_rad, lean_x, lean_y)
+        (3.10, -0.92, 0.95, 0.24,  0.14, -0.08),
+        (3.38, -1.22, 0.52, 0.16, -0.08,  0.10),
+        (3.65, -1.55, 0.74, 0.18,  0.10, -0.12),
+        (2.82,  0.72, 0.82, 0.21, -0.11,  0.07),
+        (3.15,  1.05, 0.42, 0.15,  0.09,  0.09),
+        (3.45,  1.38, 0.58, 0.16, -0.07, -0.09),
+        (2.38, -2.18, 0.88, 0.20,  0.12, -0.06),
+        (2.68, -2.42, 0.38, 0.14, -0.06,  0.08),
+        (2.05, -0.18, 0.62, 0.19,  0.10,  0.05),
     ]
-    for kx, ky, kh, kr in knees:
+    for idx, (kx, ky, kh, kr, lx, ly) in enumerate(knees):
         pts = catmull_rom([
-            Vector((kx, ky, -0.95)),
-            Vector((kx + 0.05, ky - 0.04, kh * 0.38)),
-            Vector((kx - 0.02, ky + 0.02, kh)),
-        ], 5)
-        rads = [kr * (1.15 - 0.85 * (i / (len(pts) - 1)) ** 1.1) for i in range(len(pts))]
-        add_organic_tube(bm, pts, rads, ring_n=12, flute_amp=0.10, flute_freq=4, bark_amp=0.02, cap_end=True)
+            Vector((kx - lx * 0.5, ky - ly * 0.5, -0.95)),
+            Vector((kx + lx * 0.45, ky + ly * 0.35, kh * 0.22)),
+            Vector((kx + lx * 0.85, ky + ly * 0.65, kh * 0.68)),
+            Vector((kx + lx * 0.35, ky + ly * 0.90, kh)),
+        ], 6)
+        rads = []
+        for i in range(len(pts)):
+            u = i / (len(pts) - 1)
+            # Flared fluted base -> bulbous organic cypress knee crown (not a sharp geometric traffic cone!)
+            crown = math.sqrt(max(0.08, 1.0 - max(0.0, (u - 0.72) / 0.28) ** 2.2))
+            flare = 0.38 * ((1.0 - u) ** 2.2)
+            rads.append(kr * (0.72 + flare) * crown)
+        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.22, flute_freq=5, bark_amp=0.028, cap_end=True, twist=0.6)
 
     mesh = bpy.data.meshes.new("CypressMesh")
     bm.to_mesh(mesh)
@@ -292,7 +299,7 @@ def build_cypress():
         bsdf.inputs["Roughness"].default_value = 0.78
     obj.data.materials.append(mat)
 
-    bake_ao_and_moss(obj, moss_bias=0.08)
+    bake_ao_and_moss(obj, moss_bias=0.10)
 
     out_glb = os.path.join(OUT_DIR, "cypress.glb")
     bpy.ops.export_scene.gltf(
@@ -302,13 +309,12 @@ def build_cypress():
         export_yup=True,
     )
 
-    # Export exact glTF-space (X, Z, -Y) climbable trunk & bough spine for Titanoboa physics!
     def to_gltf(v):
         return [round(v.x, 3), round(v.z, 3), round(-v.y, 3)]
 
     path_data = {
         "trunk": [{"p": to_gltf(p), "r": round(r, 3)} for p, r in zip(trunk_pts[::2], trunk_rad[::2])],
-        "bough": [{"p": to_gltf(p), "r": round(r, 3)} for p, r in zip(bough_pts[::2], bough_rad[::2])],
+        "bough": [{"p": to_gltf(p), "r": round(r, 3)} for p, r in zip(bough_pts_path[::2], bough_rad_path[::2])],
     }
     with open(os.path.join(OUT_DIR, "cypress_path.json"), "w") as f:
         json.dump(path_data, f, indent=2)
@@ -326,9 +332,7 @@ def build_fallen_log():
     ]
     pts = catmull_rom(ctrl, 10)
     rads = [0.35 * (1.0 - 0.36 * (i / (len(pts) - 1))) for i in range(len(pts))]
-    # Splintered decayed wood ends & deeper heartwood rot crevices (F1.jpg!)
-    rings = add_organic_tube(bm_log, pts, rads, ring_n=24, flute_amp=0.14, flute_freq=7, bark_amp=0.048, cap_end=False, twist=0.85)
-    # Jagged splintered wood shards at both broken log ends instead of clean flat caps!
+    rings = add_organic_tube(bm_log, pts, rads, ring_n=26, flute_amp=0.15, flute_freq=7, bark_amp=0.052, cap_end=False, twist=0.85)
     for end_idx, sign_dir in ((0, -1.0), (-1, 1.0)):
         ring = rings[end_idx]
         p_end = pts[end_idx]
@@ -365,10 +369,8 @@ def build_fallen_log():
     obj_log.data.materials.append(mat_log)
     bake_ao_and_moss(obj_log, moss_bias=-0.06)
 
-    # Dense shingled clusters of 68 cream-rimmed shelf fungi brackets spilling along the damp log flank (F1.jpg!)
     bm_fun = bmesh.new()
-    for k in range(68):
-        # Cluster in 4 natural tiered colonies along the visible river-facing flank
+    for k in range(72):
         col_centers = [0.22, 0.42, 0.62, 0.78]
         u_col = col_centers[k % len(col_centers)] + rng.uniform(-0.11, 0.11)
         idx = max(3, min(len(pts) - 4, int(u_col * (len(pts) - 1))))

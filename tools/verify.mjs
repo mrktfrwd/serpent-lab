@@ -73,6 +73,18 @@ check('serpent/tree_climb & root_slalom real locomotion', scStats.tree_climb.mov
   treeClimbMove: scStats.tree_climb.move, rootSlalomMove: scStats.root_slalom.move,
 });
 
+const gapeState = await page.evaluate(() => {
+  const L = window.__lab;
+  L.scenario('macro_anatomy', true);
+  L.setJaw(0.74);
+  const st = L.play(0.55);
+  L.setJaw(0);
+  return st;
+});
+check('serpent/macro_anatomy open-jaw clears mossy bough (zero chin clip)', gapeState.chinClearance >= 0.03 && gapeState.maxSegRatio <= 1.04 && gapeState.maxBarkPen < 0.04, {
+  chinClearance: gapeState.chinClearance, seg: gapeState.maxSegRatio, barkPen: gapeState.maxBarkPen,
+});
+
 const nanPx = await page.evaluate(() => { window.__lab.scenario('ambush_hunt', true); window.__lab.play(4.0); return window.__lab.checkNaN(); });
 check('serpent/no NaN black pixels on ambush strike', nanPx === 0, { blackPx: nanPx });
 

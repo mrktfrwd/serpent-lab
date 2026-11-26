@@ -1,11 +1,12 @@
 /**
- * Paleocene Cloud-Forest River Surface (docs/art/frames/A1.jpg, D1.jpg, F1.jpg)
+ * Paleocene Cloud-Forest River Surface (Milestone 5 Hyper-Realism Pass — A1.jpg, B1.jpg, D1.jpg, F1.jpg)
  *
- * Flowing channel shader with:
- *   - Dual-phase flow-advected ripples aligned to the meandering river tangent (+Z downstream)
- *   - True scene-depth & scene-color refraction (crystal-clear tea-amber shallow cobbles -> dark bottle-green channel!)
- *   - Crisp silver-grey overcast Fresnel sky reflection + oblique muted warm amber sun-break glint
- *   - Delicate shoreline/root-knee lace foam + live 256x256 GPU WaterWake V-ripples
+ * Major Upgrades over M4:
+ *   - True half-res Planar Mirror Reflection (uReflTex + uReflVP): overhanging cypress bough, coiled Titanoboa,
+ *     mossy boulders, and forest canopy reflect crisply in the dark bottle-green & tea-amber current!
+ *   - Silky flow-aligned directional wavelets + distance-filtered specular AA (eliminates gravelly mid-water noise
+ *     and single-pixel orange specular bloom fireflies!)
+ *   - Capillary shoreline & emergent-body waterline meniscus sheen + live 256x256 GPU WaterWake V-ripples
  */
 import {
   DoubleSide, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector2, Vector3, Vector4,
@@ -13,7 +14,6 @@ import {
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
 
-/** Exact meandering river centerline X(z) shared by gorge terrain, river flow map, and Titanoboa swim AI! */
 export function riverCenterX(z: number): number {
   return 1.65 * Math.sin(z * 0.085) + 0.65 * Math.cos(z * 0.045);
 }
@@ -29,6 +29,9 @@ export const WATER = {
   uCamPos: { value: new Vector3() } as IUniform<Vector3>,
   uSceneColor: { value: null as Texture | null } as IUniform<Texture | null>,
   uSceneDepth: { value: null as Texture | null } as IUniform<Texture | null>,
+  uReflTex: { value: null as Texture | null } as IUniform<Texture | null>,
+  uReflVP: { value: new Matrix4() } as IUniform<Matrix4>,
+  uHasRefl: { value: 0 } as IUniform<number>,
   uRes: { value: new Vector2(1280, 720) } as IUniform<Vector2>,
   uProj: { value: new Matrix4() } as IUniform<Matrix4>,
   uInvProj: { value: new Matrix4() } as IUniform<Matrix4>,
@@ -43,8 +46,8 @@ uniform sampler2D uWakeTex; uniform vec4 uWakeBox;
 float sl_riverH(vec2 xz){
   float t = uTime * uFlow;
   float h = uLevel;
-  h += sin(xz.y * 1.15 - t * 2.1 + xz.x * 0.4) * 0.014;
-  h += cos(xz.x * 1.9 + xz.y * 0.85 - t * 1.7) * 0.010;
+  h += sin(xz.y * 1.15 - t * 2.1 + xz.x * 0.4) * 0.012;
+  h += cos(xz.x * 1.9 + xz.y * 0.85 - t * 1.7) * 0.009;
   if (uWakeBox.w > 0.5) {
     vec2 wuv = (xz - uWakeBox.xy) / uWakeBox.z + 0.5;
     if (wuv.x > 0.02 && wuv.x < 0.98 && wuv.y > 0.02 && wuv.y < 0.98) {
@@ -69,21 +72,22 @@ void main(){
 const RIVER_FS = /* glsl */ `
 ${SKY_GLSL}
 ${RIVER_HEIGHT_GLSL}
-uniform vec3 uCamPos; uniform vec2 uRes; uniform mat4 uProj, uInvProj;
-uniform sampler2D uSceneColor, uSceneDepth; uniform float uSunAmt;
+uniform vec3 uCamPos; uniform vec2 uRes; uniform mat4 uProj, uInvProj, uReflVP;
+uniform sampler2D uSceneColor, uSceneDepth, uReflTex; uniform float uSunAmt, uHasRefl;
 varying vec3 vW;
 
-/* Hyper-crisp documentary forest-river current streaks & distance-filtered capillary ripples (A1/D1/F1!) */
+/* Silky flow-aligned documentary forest-river wavelets (zero gravelly aliasing noise!) */
 float rWave(vec2 p, vec2 flowDir, float t, float distAtten){
-  float ph0 = fract(t * 0.16), ph1 = fract(ph0 + 0.5);
+  float ph0 = fract(t * 0.14), ph1 = fract(ph0 + 0.5);
   float blend = abs(2.0 * ph0 - 1.0);
-  vec2 p0 = p - flowDir * ph0 * 3.6;
-  vec2 p1 = p - flowDir * ph1 * 3.6 + vec2(3.7, 5.1);
-  // Elongated downstream current threads + fine cross-eddy capillary wavelets (filtered cleanly with distance!)
-  float a0 = sw_fbm(vec2(p0.x * 2.5, p0.y * 0.88)) * 0.46 + sw_n2(vec2(p0.x * 6.5, p0.y * 3.4) + vec2(0.0, -t * 1.35)) * 0.24 * distAtten;
-  float a1 = sw_fbm(vec2(p1.x * 2.5, p1.y * 0.88)) * 0.46 + sw_n2(vec2(p1.x * 6.5, p1.y * 3.4) + vec2(0.0, -t * 1.35)) * 0.24 * distAtten;
-  float fine = sw_n2(p * 13.0 - flowDir * t * 1.8) * 0.14 * distAtten + sw_n2(p * 24.0 + vec2(t * 0.5, -t * 2.4)) * 0.06 * distAtten * distAtten;
-  return mix(a0, a1, blend) + fine;
+  vec2 p0 = p - flowDir * ph0 * 3.4;
+  vec2 p1 = p - flowDir * ph1 * 3.4 + vec2(3.7, 5.1);
+  // Smooth elongated downstream current ribbons + soft broad glassy swells
+  float a0 = sw_fbm(vec2(p0.x * 1.85, p0.y * 0.62)) * 0.55 + sw_n2(vec2(p0.x * 4.2, p0.y * 1.8) + vec2(0.0, -t * 1.1)) * 0.24 * distAtten;
+  float a1 = sw_fbm(vec2(p1.x * 1.85, p1.y * 0.62)) * 0.55 + sw_n2(vec2(p1.x * 4.2, p1.y * 1.8) + vec2(0.0, -t * 1.1)) * 0.24 * distAtten;
+  // Subtle directional capillary wind ripples only in immediate foreground (< 9m)
+  float cap = sin(p.x * 4.8 + p.y * 2.2 - t * 2.1 + a0 * 2.6) * 0.042 * distAtten * distAtten;
+  return mix(a0, a1, blend) + cap;
 }
 
 float linearizeDepth(float d){
@@ -102,13 +106,13 @@ void main(){
   float speedK = (1.0 - 0.58 * bankT * bankT) * uFlow;
   vec2 fDir = normalize(vec2(slopeX, 1.0)) * speedK;
 
-  // Crisp glossy capillary slope normal + live GPU WaterWake ripple gradient (smooths gently at far distance!)
-  float eps = 0.062;
-  float distAtten = exp(-max(0.0, viewDist - 4.0) * 0.055);
+  // Smooth distance-filtered slope normal + live GPU WaterWake ripple gradient
+  float eps = mix(0.075, 0.18, clamp((viewDist - 5.0) / 22.0, 0.0, 1.0));
+  float distAtten = exp(-max(0.0, viewDist - 3.5) * 0.075);
   float h0 = rWave(vW.xz, fDir, uTime, distAtten);
   float hx = rWave(vW.xz + vec2(eps, 0.0), fDir, uTime, distAtten);
   float hz = rWave(vW.xz + vec2(0.0, eps), fDir, uTime, distAtten);
-  vec2 grad = vec2(hx - h0, hz - h0) / eps * (0.052 + 0.028 * speedK);
+  vec2 grad = vec2(hx - h0, hz - h0) / eps * (0.044 + 0.024 * speedK) * mix(1.0, 0.42, clamp(viewDist / 26.0, 0.0, 1.0));
 
   float wakeFoam = 0.0;
   if (uWakeBox.w > 0.5) {
@@ -118,7 +122,7 @@ void main(){
       float wc = texture2D(uWakeTex, wuv).r;
       float wx = texture2D(uWakeTex, wuv + vec2(px, 0.0)).r;
       float wz = texture2D(uWakeTex, wuv + vec2(0.0, px)).r;
-      grad += vec2(wx - wc, wz - wc) * 1.15;
+      grad += vec2(wx - wc, wz - wc) * 1.45;
       wakeFoam = texture2D(uWakeTex, wuv).b;
     }
   }
@@ -128,7 +132,7 @@ void main(){
   float dSurf = linearizeDepth(gl_FragCoord.z);
   float dBg0 = linearizeDepth(texture2D(uSceneDepth, suv).r);
   float rawThick = max(0.0, dBg0 - dSurf);
-  vec2 rOff = N.xz * clamp(rawThick * 0.045, 0.0, 0.022) / max(1.0, viewDist * 0.08);
+  vec2 rOff = N.xz * clamp(rawThick * 0.050, 0.0, 0.024) / max(1.0, viewDist * 0.08);
   vec2 ruv = clamp(suv + rOff, 0.002, 0.998);
   float dBg = linearizeDepth(texture2D(uSceneDepth, ruv).r);
   if (dBg < dSurf) { ruv = suv; dBg = dBg0; }
@@ -137,34 +141,59 @@ void main(){
 
   // Tannin-rich mahogany/tea-amber shallow clarity -> deep glassy bottle-green channel (A1/D1/F1!)
   vec3 sigma = vec3(0.46, 0.96, 2.45);
-  vec3 Tr = exp(-sigma * waterDist * 1.52);
-  vec3 deepScatter = mix(vec3(0.009, 0.018, 0.012), vec3(0.078, 0.044, 0.010), exp(-waterDist * 0.95)) * (0.58 + 0.42 * uSunAmt);
+  vec3 Tr = exp(-sigma * waterDist * 1.48);
+  vec3 deepScatter = mix(vec3(0.008, 0.017, 0.011), vec3(0.082, 0.046, 0.011), exp(-waterDist * 0.92)) * (0.58 + 0.42 * uSunAmt);
   vec3 refr = bgCol * Tr + deepScatter * (1.0 - Tr);
 
-  // Sharp dark canopy reflection near banks vs luminous silver overcast corridor down center ripples (A1/D1!)
+  // Real Planar Mirror Reflection of overhanging cypress bough, coiled Titanoboa, boulders & forest canopy!
   float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float F = 0.032 + 0.968 * pow(max(1e-4, 1.0 - ndv), 4.2);
+  float F = 0.036 + 0.964 * pow(max(1e-4, 1.0 - ndv), 4.2);
   vec3 R = reflect(-V, N);
   vec3 skyRefl = sw_sky(vec3(R.x, max(R.y, 0.02), R.z));
-  vec3 canopyRefl = vec3(0.010, 0.018, 0.011);
-  // Modulate corridor reflection by ripple crest tilt so wavelets sparkle silver against dark reflections (A1.jpg!)
-  float crestSky = smoothstep(0.06, 0.36, R.y + 0.14);
-  float openCorridor = (1.0 - smoothstep(0.22, 0.86, bankT)) * crestSky;
-  vec3 refl = mix(canopyRefl, skyRefl * 1.12, openCorridor * 0.88 + 0.12 * crestSky);
+  vec3 canopyFallback = mix(vec3(0.012, 0.022, 0.013), skyRefl, (1.0 - smoothstep(0.24, 0.88, bankT)) * 0.85);
+  vec3 refl = canopyFallback;
 
+  if (uHasRefl > 0.5 && gl_FrontFacing) {
+    vec4 rp = uReflVP * vec4(vW.x, uLevel, vW.z, 1.0);
+    if (rp.w > 0.01) {
+      vec2 baseUv = rp.xy / rp.w * 0.5 + 0.5;
+      // Ripple distortion scales cleanly with viewing angle and distance
+      vec2 distOff = N.xz * vec2(0.055, 0.085) / (0.65 + viewDist * 0.045);
+      vec2 sampleUv = clamp(baseUv + distOff, 0.004, 0.996);
+      float edgeFade = smoothstep(0.0, 0.06, baseUv.x) * smoothstep(1.0, 0.94, baseUv.x)
+                     * smoothstep(0.0, 0.06, baseUv.y) * smoothstep(1.0, 0.94, baseUv.y);
+      vec3 planar = min(texture2D(uReflTex, sampleUv).rgb, vec3(1.25));
+      // Soft 3-tap ripple-blur average on reflection for liquid glassy realism (B1.jpg / D1.jpg!)
+      planar = planar * 0.56
+        + min(texture2D(uReflTex, clamp(sampleUv + vec2(0.0028, 0.0018), 0.004, 0.996)).rgb, vec3(1.25)) * 0.22
+        + min(texture2D(uReflTex, clamp(sampleUv - vec2(0.0028, 0.0018), 0.004, 0.996)).rgb, vec3(1.25)) * 0.22;
+      // Slightly darken reflected forest canopy near shaded riverbanks so root knees sit in dark mirror water (E1.jpg!)
+      float bankShade = mix(0.88, 0.52, smoothstep(0.55, 1.0, bankT));
+      refl = mix(canopyFallback, planar * bankShade, edgeFade * 0.92);
+    }
+  }
+
+  // Silky diffused overcast specular AA (crisp forest-river sheen with ZERO glowing orange bokeh orbs!)
   vec3 H = normalize(uSunDir + V);
-  float spec = pow(max(dot(N, H), 1e-4), 420.0) * 4.8 + pow(max(dot(N, H), 1e-4), 56.0) * 0.22;
-  refl += vec3(1.0, 0.90, 0.66) * spec * uBreak * uSunAmt;
+  float specPow = mix(110.0, 34.0, clamp(viewDist / 24.0, 0.0, 1.0));
+  float specAmp = mix(0.62, 0.24, clamp(viewDist / 24.0, 0.0, 1.0));
+  float spec = pow(max(dot(N, H), 1e-4), specPow) * specAmp + pow(max(dot(N, H), 1e-4), 28.0) * 0.12;
+  refl += vec3(0.98, 0.91, 0.72) * min(spec, 0.52) * uBreak * uSunAmt;
 
-  vec3 col = mix(refr, refl, clamp(F * 0.92, 0.0, 0.95));
+  vec3 col = mix(refr, refl, clamp(F * 0.92, 0.0, 0.94));
 
-  float lace = smoothstep(0.46, 0.78, sw_fbm(vW.xz * 4.4 - fDir * uTime * 1.2));
-  float shoreFoam = smoothstep(0.18, 0.02, waterDist) * smoothstep(0.0, 0.025, waterDist) * lace * 0.34;
-  float totalFoam = clamp(shoreFoam + wakeFoam * (0.45 + 0.55 * lace) * 0.72, 0.0, 0.85);
-  vec3 foamCol = vec3(0.56, 0.58, 0.52) * (0.62 + 0.38 * uSunAmt);
+  // Organic patchy capillary waterline meniscus + delicate intermittent lace foam (no uniform white rings around root knees!)
+  float menNoise = smoothstep(0.30, 0.76, sw_fbm(vW.xz * 2.6 + 1.4));
+  float meniscus = smoothstep(0.09, 0.016, waterDist) * smoothstep(0.0, 0.018, waterDist) * menNoise;
+  col += vec3(0.08, 0.10, 0.09) * meniscus * (0.40 + 0.60 * F);
+
+  float lace = smoothstep(0.56, 0.84, sw_fbm(vW.xz * 4.4 - fDir * uTime * 1.1));
+  float shoreFoam = smoothstep(0.14, 0.022, waterDist) * smoothstep(0.0, 0.025, waterDist) * lace * 0.20;
+  float totalFoam = clamp(shoreFoam + wakeFoam * (0.42 + 0.58 * lace) * 0.74, 0.0, 0.84);
+  vec3 foamCol = vec3(0.42, 0.44, 0.38) * (0.62 + 0.38 * uSunAmt);
   col = mix(col, foamCol, totalFoam);
 
-  float alpha = smoothstep(0.0, 0.032, waterDist);
+  float alpha = smoothstep(0.0, 0.052, waterDist);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -188,11 +217,10 @@ export class River {
     this.mesh.frustumCulled = false;
   }
 
-  /** CPU water height query matching sl_riverH for snake buoyancy & dripping water-line */
   heightAt(x: number, z: number, time: number, flow = 1.0): number {
     const t = time * flow;
     return WATER.uLevel.value
-      + Math.sin(z * 1.15 - t * 2.1 + x * 0.4) * 0.014
-      + Math.cos(x * 1.9 + z * 0.85 - t * 1.7) * 0.010;
+      + Math.sin(z * 1.15 - t * 2.1 + x * 0.4) * 0.012
+      + Math.cos(x * 1.9 + z * 0.85 - t * 1.7) * 0.009;
   }
 }

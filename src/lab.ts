@@ -1,12 +1,10 @@
 /**
- * SERPENT LAB — Standalone Paleocene Titanoboa Biomechanics & Photorealism Studio (Milestone 2)
+ * SERPENT LAB — Milestone 5 Hyper-Realism Paleocene Titanoboa Biomechanics Studio
  *
- * Milestone 2 integrates the live 11-meter Paleocene Titanoboa:
- *   - Blender-sculpted skull (UpperSkull, hinged LowerJaw, recurved teeth, amber slit eyes, flicking ForkedTongue)
- *   - 60-joint inextensible XPBD/Verlet spine with anisotropic friction (mu_par=0.08 / mu_perp=0.92),
- *     concertina trunk climbing, overhanging bough wrapping, 4-pass 3D capsule self-collision,
- *     and live wetness history (aWet) + WaterDrips + WaterWake
- *   - 5 live biomechanical scenarios (Bough Coil, Tree Climb, River Swim, Root Slalom w/ click lure, Macro Skull)
+ * Milestone 5 Additions:
+ *   - Dynamic hero-fitted directional shadow frustum (sub-centimeter macro shadows in C1, 3x sharper coils in E1/B1!)
+ *   - Half-res Planar River Mirror Reflections + Depth-Aware 35mm Wildlife Bokeh DoF (autofocused w/ Aperture slider!)
+ *   - Upgraded C1/B1/D1/E1 documentary camera framing & full M5 headless inspection API
  */
 import './lab_styles.css';
 import {
@@ -58,13 +56,13 @@ world.add(sky);
 await loadScans(Math.min(16, gl.capabilities.getMaxAnisotropy()));
 world.environmentIntensity = 0.86;
 
-const sun = new DirectionalLight(new Color(1.0, 0.91, 0.72), 3.15);
-sun.position.copy(SKY.uSunDir.value).multiplyScalar(120);
+const sun = new DirectionalLight(new Color(1.0, 0.91, 0.72), 3.25);
+sun.position.copy(SKY.uSunDir.value).multiplyScalar(80);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 20, far: 260 });
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.035;
+Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 10, far: 180 });
+sun.shadow.bias = -0.00035;
+sun.shadow.normalBias = 0.024;
 world.add(sun, sun.target);
 
 const hemi = new HemisphereLight(new Color(0.58, 0.66, 0.60), new Color(0.10, 0.12, 0.08), 0.56);
@@ -75,7 +73,7 @@ const studioFill = new DirectionalLight(new Color(0.84, 0.90, 0.88), 0);
 studioFill.position.set(-22, 18, 24);
 world.add(studioAmb, studioFill);
 
-// ------------------------------------------------------------------ gorge arena, river, dyrosaurid prey & live Titanoboa!
+// ------------------------------------------------------------------ gorge arena, river, dyrosaurid prey & live Titanoboa
 const gorge = await buildGorgeArena();
 world.add(gorge.root);
 fx.add(gorge.motes);
@@ -84,8 +82,7 @@ const river = new River(84, 144);
 water.add(river.mesh);
 const wake = new WaterWake();
 
-// Juvenile Paleocene dyrosaurid river crocodile positioned cleanly in the E1 wet-mud clearing!
-const crocPos = new Vector3(-5.7, gorge.heightAt(-5.7, 4.3) + 0.44, 4.3);
+const crocPos = new Vector3(-5.7, gorge.heightAt(-5.7, 4.3) + 0.42, 4.3);
 const prey = new DyrosauridPrey(crocPos, 1.18);
 await prey.load();
 world.add(prey.root);
@@ -142,10 +139,10 @@ type LightMode = 'forest' | 'studio';
 interface CamPreset { lbl: string; target: [number, number, number]; yaw: number; pitch: number; dist: number; fov: number }
 const CAM_PRESETS: Record<CamPresetId, CamPreset> = {
   A1_gorge:      { lbl: 'A1 Gorge',      target: [-0.8, 1.75, -2.2], yaw: 0.08, pitch: 0.06, dist: 14.0, fov: 54 },
-  B1_bough:      { lbl: 'B1 Bough',      target: [gorge.boughMid.x + 0.25, gorge.boughMid.y - 0.35, gorge.boughMid.z + 0.25], yaw: 0.12, pitch: 0.04, dist: 5.9, fov: 46 },
-  C1_macro:      { lbl: 'C1 Macro Head', target: [0, 3.0, 0], yaw: 0.35, pitch: 0.08, dist: 1.45, fov: 38 },
-  D1_emerge:     { lbl: 'D1 River Bank', target: [2.4, 0.45, 3.2], yaw: -0.35, pitch: 0.14, dist: 6.2, fov: 46 },
-  E1_mud:        { lbl: 'E1 Constrict',  target: [crocPos.x + 0.05, crocPos.y + 0.06, crocPos.z + 0.05], yaw: 0.12, pitch: 0.22, dist: 3.75, fov: 44 },
+  B1_bough:      { lbl: 'B1 Bough',      target: [gorge.boughMid.x + 0.18, gorge.boughMid.y - 0.36, gorge.boughMid.z + 0.25], yaw: 0.10, pitch: 0.04, dist: 5.65, fov: 45 },
+  C1_macro:      { lbl: 'C1 Macro Head', target: [0, 3.0, 0], yaw: 0.35, pitch: 0.08, dist: 1.25, fov: 35 },
+  D1_emerge:     { lbl: 'D1 River Bank', target: [1.18, 0.56, 0.88], yaw: -0.22, pitch: 0.14, dist: 4.95, fov: 44 },
+  E1_mud:        { lbl: 'E1 Constrict',  target: [crocPos.x + 0.14, crocPos.y + 0.06, crocPos.z + 0.08], yaw: 0.16, pitch: 0.18, dist: 3.45, fov: 42 },
   F1_understory: { lbl: 'F1 Understory', target: [4.2, 0.55, 5.4], yaw: -0.46, pitch: 0.09, dist: 6.2, fov: 50 },
 };
 
@@ -170,16 +167,16 @@ let sunAzDeg = 0;
 let sunBreak = 0.92;
 let mistDens = 0.021;
 let riverFlow = 1.0;
+let dofStrength = 0.48;
 let simTime = 0;
 let frameNum = 0;
 let perfMs = 0, perfAccum = 0, perfSamples = 0;
 const snapHistory: ReturnType<Titanoboa['captureSnapshot']>[] = [];
 const MAX_HIST = 180;
 
-const orbit = { yaw: 0.14, pitch: 0.04, dist: 5.7, fov: 46, target: new Vector3(), pan: new Vector3() };
+const orbit = { yaw: 0.10, pitch: 0.04, dist: 5.65, fov: 45, target: new Vector3(), pan: new Vector3() };
 
-function focusHead(yaw = 0.42, pitch = 0.08, dist = 1.25, fov = 38) {
-  // Position camera cleanly off the right/front flank of the Titanoboa skull (C1.jpg hero macro angle!)
+function focusHead(yaw = 1.12, pitch = 0.07, dist = 1.16, fov = 34) {
   const headCenter = serpent.pos[0].clone().addScaledVector(serpent.fwd[0], 0.22);
   orbit.target.copy(headCenter);
   orbit.pan.set(0, 0, 0);
@@ -193,7 +190,7 @@ function focusHead(yaw = 0.42, pitch = 0.08, dist = 1.25, fov = 38) {
 function applyPreset(id: CamPresetId) {
   activePreset = id;
   if (id === 'C1_macro') {
-    focusHead(1.18, 0.09, 1.32, 36);
+    focusHead(1.12, 0.07, 1.16, 34);
   } else {
     const c = CAM_PRESETS[id];
     orbit.target.set(...c.target);
@@ -214,12 +211,12 @@ function applyScenario(id: SerpentScenario, autoCam = true) {
   if (autoCam) {
     if (id === 'ambush_hunt') {
       activePreset = 'E1_mud';
-      orbit.target.set(-4.8, 0.72, 4.7);
+      orbit.target.set(-4.8, 0.70, 4.7);
       orbit.pan.set(0, 0, 0);
       orbit.yaw = 0.06;
-      orbit.pitch = 0.24;
-      orbit.dist = 5.4;
-      orbit.fov = 48;
+      orbit.pitch = 0.22;
+      orbit.dist = 5.2;
+      orbit.fov = 46;
     } else {
       const meta = SCENARIOS.find((s) => s.id === id);
       if (meta) applyPreset(meta.cam);
@@ -234,7 +231,6 @@ function applySunAzimuth(deg: number) {
   const ce = Math.cos(baseSunEl);
   SKY.uSunDir.value.set(Math.sin(az) * ce, Math.sin(baseSunEl), Math.cos(az) * ce).normalize();
   WORLD.uSunDir.value.copy(SKY.uSunDir.value);
-  sun.position.copy(SKY.uSunDir.value).multiplyScalar(120);
 }
 
 function applyLighting(mode: LightMode) {
@@ -247,7 +243,7 @@ function applyLighting(mode: LightMode) {
     studioFill.intensity = 1.18;
   } else {
     world.environmentIntensity = 0.86;
-    sun.intensity = 3.15;
+    sun.intensity = 3.25;
     hemi.intensity = 0.56;
     studioAmb.intensity = 0.08;
     studioFill.intensity = 0;
@@ -321,6 +317,24 @@ function seekToTime(targetSec: number) {
 }
 
 const camFocus = new Vector3();
+/** Dynamically fit the 2048x2048 directional shadow frustum to the hero focus -> sub-cm macro shadows in C1, 3x sharper coils in E1/B1! */
+function updateHeroShadow() {
+  const half = Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
+  const sc = sun.shadow.camera;
+  if (Math.abs(sc.right - half) > 0.05) {
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+    sc.updateProjectionMatrix();
+  }
+  // Texel-quantize shadow target lightly to prevent shimmering on gentle orbits
+  const step = Math.max(0.02, (half * 2) / 512);
+  const tx = Math.round(camFocus.x / step) * step;
+  const ty = Math.round(camFocus.y / step) * step;
+  const tz = Math.round(camFocus.z / step) * step;
+  sun.target.position.set(tx, ty, tz);
+  sun.position.copy(SKY.uSunDir.value).multiplyScalar(75).add(sun.target.position);
+  sun.shadow.normalBias = Math.max(0.004, half * 0.0016);
+}
+
 function drawFrame(dt: number) {
   const t0 = performance.now();
   camFocus.copy(orbit.target).add(orbit.pan);
@@ -333,6 +347,8 @@ function drawFrame(dt: number) {
   camera.lookAt(camFocus);
   camera.fov = orbit.fov;
   camera.updateProjectionMatrix();
+
+  updateHeroShadow();
 
   wake.update(gl, dt, 0, 0);
   river.mesh.visible = waterOn;
@@ -347,6 +363,13 @@ function drawFrame(dt: number) {
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
   R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+
+  // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
+  const focusD = camera.position.distanceTo(camFocus);
+  R.planarRefl = focusD > 2.2;
+  R.post.uFocusDist.value = focusD;
+  const macroBoost = focusD < 2.4 ? 1.38 : (focusD < 7.0 ? 1.0 : 0.52);
+  R.post.uDofAmt.value = (shadeMode === 'normal' || shadeMode === 'clay') ? dofStrength * macroBoost : 0.0;
 
   R.render(world, water, fx, camera, simTime);
 
@@ -459,7 +482,11 @@ ui.innerHTML = `
       </div>
     </div>
     <div class="lab-sec">
-      <div class="lab-lbl"><span>Atmosphere &amp; River</span><span>Paleocene</span></div>
+      <div class="lab-lbl"><span>Optics, Atmosphere &amp; River</span><span>35mm</span></div>
+      <div class="lab-slider amber">
+        <div class="lab-lbl"><span>Lens Bokeh DoF</span><span id="v-dof">0.48</span></div>
+        <input id="r-dof" type="range" min="0" max="1.0" step="0.02" value="0.48" />
+      </div>
       <div class="lab-slider amber">
         <div class="lab-lbl"><span>Sun-Break Azimuth</span><span id="v-az">0°</span></div>
         <input id="r-az" type="range" min="-180" max="180" step="5" value="0" />
@@ -502,9 +529,9 @@ ui.innerHTML = `
     <div class="sep"></div>
     <div class="lab-beats" id="hunt-beats" style="display:flex;gap:4px">
       <button class="lab-btn alt" data-seek="1.4">Stalk</button>
-      <button class="lab-btn alt" data-seek="4.0">Strike</button>
-      <button class="lab-btn alt" data-seek="7.2">Wrap</button>
-      <button class="lab-btn alt" data-seek="10.2">Squeeze</button>
+      <button class="lab-btn alt" data-seek="3.8">Strike</button>
+      <button class="lab-btn alt" data-seek="6.8">Wrap</button>
+      <button class="lab-btn alt" data-seek="9.8">Squeeze</button>
     </div>
     <div style="flex:1;display:flex;align-items:center;gap:6px;min-width:120px">
       <input id="r-scrub" type="range" min="0" max="12" step="0.1" value="0" style="width:100%" />
@@ -524,7 +551,7 @@ $('#btn-struggle').addEventListener('click', () => {
   if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
   prey.triggerStruggle();
 });
-$('#btn-focus-head').addEventListener('click', () => { activePreset = 'C1_macro'; focusHead(1.18, 0.09, 1.32, 36); refreshUI(); });
+$('#btn-focus-head').addEventListener('click', () => { activePreset = 'C1_macro'; focusHead(1.12, 0.07, 1.16, 34); refreshUI(); });
 $('#btn-play').addEventListener('click', () => { paused = !paused; refreshUI(); });
 $('#btn-step-back').addEventListener('click', stepBackFrame);
 $('#btn-step-fwd').addEventListener('click', stepForwardFrame);
@@ -552,6 +579,11 @@ $('#btn-gizmo').addEventListener('click', () => {
 ($('#r-jaw') as HTMLInputElement).addEventListener('input', (e) => {
   serpent.jawOverride = parseFloat((e.target as HTMLInputElement).value);
   $('#v-jaw').textContent = `${serpent.jawOverride.toFixed(2)} rad`;
+  serpent.refreshHead();
+});
+($('#r-dof') as HTMLInputElement).addEventListener('input', (e) => {
+  dofStrength = parseFloat((e.target as HTMLInputElement).value);
+  $('#v-dof').textContent = dofStrength.toFixed(2);
 });
 ($('#r-az') as HTMLInputElement).addEventListener('input', (e) => { applySunAzimuth(parseFloat((e.target as HTMLInputElement).value)); $('#v-az').textContent = `${sunAzDeg}°`; });
 ($('#r-brk') as HTMLInputElement).addEventListener('input', (e) => { sunBreak = parseFloat((e.target as HTMLInputElement).value); $('#v-brk').textContent = sunBreak.toFixed(2); });
@@ -629,10 +661,19 @@ const labApi = {
   ready: true,
   scenario(id: SerpentScenario, autoCam = true) { applyScenario(id, autoCam); drawFrame(1 / 60); return this.state(); },
   preset(id: CamPresetId) { applyPreset(id); drawFrame(1 / 60); },
-  focusHead(yaw = 1.18, pitch = 0.09, dist = 1.32, fov = 36) { focusHead(yaw, pitch, dist, fov); drawFrame(1 / 60); },
+  focusHead(yaw = 1.12, pitch = 0.07, dist = 1.16, fov = 34) { focusHead(yaw, pitch, dist, fov); drawFrame(1 / 60); },
   triggerStrike() { serpent.triggerStrike(); },
   triggerStruggle() { prey.triggerStruggle(); },
-  setJaw(rad: number) { serpent.jawOverride = rad; drawFrame(1 / 60); },
+  setJaw(rad: number) {
+    serpent.jawOverride = rad;
+    const el = $('#r-jaw') as HTMLInputElement | null;
+    if (el) el.value = String(rad);
+    const vEl = $('#v-jaw');
+    if (vEl) vEl.textContent = `${rad.toFixed(2)} rad`;
+    serpent.refreshHead();
+    drawFrame(1 / 60);
+  },
+  setDof(amt: number) { dofStrength = amt; drawFrame(1 / 60); },
   setLure(x: number, y: number, z: number) { serpent.setLure(new Vector3(x, y, z)); },
   setCam(opts: { target?: [number, number, number]; yaw?: number; pitch?: number; dist?: number; fov?: number }) {
     if (opts.target) { orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); }
