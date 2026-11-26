@@ -1,0 +1,690 @@
+/**
+ * SERPENT LAB — Standalone Paleocene Titanoboa Biomechanics & Photorealism Studio (Milestone 2)
+ *
+ * Milestone 2 integrates the live 11-meter Paleocene Titanoboa:
+ *   - Blender-sculpted skull (UpperSkull, hinged LowerJaw, recurved teeth, amber slit eyes, flicking ForkedTongue)
+ *   - 60-joint inextensible XPBD/Verlet spine with anisotropic friction (mu_par=0.08 / mu_perp=0.92),
+ *     concertina trunk climbing, overhanging bough wrapping, 4-pass 3D capsule self-collision,
+ *     and live wetness history (aWet) + WaterDrips + WaterWake
+ *   - 5 live biomechanical scenarios (Bough Coil, Tree Climb, River Swim, Root Slalom w/ click lure, Macro Skull)
+ */
+import './lab_styles.css';
+import {
+  AmbientLight, BufferAttribute, BufferGeometry, Color, DirectionalLight, FloatType, Group,
+  HemisphereLight, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PerspectiveCamera, PMREMGenerator, Raycaster, Scene, SphereGeometry, Vector2, Vector3,
+} from 'three';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { Renderer } from './core/render';
+import { hdrSkyMean, makeEnvSky, makeSky, SKY } from './world/sky';
+import { loadScans, WORLD } from './world/materials';
+import { buildGorgeArena } from './world/gorge';
+import { River, riverCenterX, WATER } from './water/river';
+import { WaterWake } from './water/wake';
+import { Titanoboa, type SerpentScenario } from './sim/serpent';
+import { DyrosauridPrey } from './sim/dyrosaurid';
+
+const ENV_SKY_MEAN = 0.22;
+const Q = new URLSearchParams(location.search);
+const TEST = Q.has('test');
+const CLEAN = Q.has('clean');
+
+const canvas = document.getElementById('c') as HTMLCanvasElement;
+const ui = document.getElementById('lab-ui')!;
+if (CLEAN) ui.classList.add('clean');
+
+// ------------------------------------------------------------------ renderer, sky & lighting
+const R = new Renderer(canvas, TEST);
+const gl = R.gl;
+R.msaa = Q.get('msaa') === '0' ? 0 : 4;
+
+const world = new Scene(), water = new Scene(), fx = new Scene();
+const baseSunDir = SKY.uSunDir.value.clone().normalize();
+const baseSunAz = Math.atan2(baseSunDir.x, baseSunDir.z);
+const baseSunEl = Math.asin(Math.max(-0.99, Math.min(0.99, baseSunDir.y)));
+WORLD.uSunDir.value.copy(SKY.uSunDir.value);
+const sky = makeSky();
+world.add(sky);
+
+{
+  const hdr = await new HDRLoader().setDataType(FloatType).loadAsync(new URL('hdr/overcast.hdr', document.baseURI).href);
+  const envScene = new Scene();
+  envScene.add(makeEnvSky(hdr, ENV_SKY_MEAN / hdrSkyMean(hdr)));
+  const pm = new PMREMGenerator(gl);
+  world.environment = pm.fromScene(envScene, 0, 0.1, 2000).texture;
+  pm.dispose();
+  hdr.dispose();
+}
+await loadScans(Math.min(16, gl.capabilities.getMaxAnisotropy()));
+world.environmentIntensity = 0.86;
+
+const sun = new DirectionalLight(new Color(1.0, 0.91, 0.72), 3.15);
+sun.position.copy(SKY.uSunDir.value).multiplyScalar(120);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 20, far: 260 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.035;
+world.add(sun, sun.target);
+
+const hemi = new HemisphereLight(new Color(0.58, 0.66, 0.60), new Color(0.10, 0.12, 0.08), 0.56);
+world.add(hemi);
+
+const studioAmb = new AmbientLight(new Color(0.75, 0.84, 0.80), 0.08);
+const studioFill = new DirectionalLight(new Color(0.84, 0.90, 0.88), 0);
+studioFill.position.set(-22, 18, 24);
+world.add(studioAmb, studioFill);
+
+// ------------------------------------------------------------------ gorge arena, river, dyrosaurid prey & live Titanoboa!
+const gorge = await buildGorgeArena();
+world.add(gorge.root);
+fx.add(gorge.motes);
+
+const river = new River(84, 144);
+water.add(river.mesh);
+const wake = new WaterWake();
+
+// Juvenile Paleocene dyrosaurid river crocodile positioned cleanly in the E1 wet-mud clearing!
+const crocPos = new Vector3(-5.7, gorge.heightAt(-5.7, 4.3) + 0.44, 4.3);
+const prey = new DyrosauridPrey(crocPos, 1.18);
+await prey.load();
+world.add(prey.root);
+
+const serpent = new Titanoboa(gorge, prey);
+await serpent.loadHead();
+world.add(serpent.root);
+fx.add(serpent.drips.mesh, serpent.trails.mesh, serpent.splashes.mesh, serpent.gizmos);
+
+const camera = new PerspectiveCamera(52, 1, 0.06, 400);
+world.add(camera);
+
+const clayMat = new MeshStandardMaterial({ color: new Color(0.46, 0.48, 0.46), roughness: 0.72, metalness: 0.0 });
+const wireMat = new MeshBasicMaterial({ color: 0x62e89e, wireframe: true });
+const savedMats = new Map<Mesh, Mesh['material']>();
+
+// ------------------------------------------------------------------ 3D Climbable Spine & Channel Gizmos (G)
+const gizmoGroup = new Group();
+gizmoGroup.visible = false;
+fx.add(gizmoGroup);
+
+function addPathLine(pts: Vector3[], color: number, markerR = 0) {
+  const arr = new Float32Array(pts.length * 3);
+  pts.forEach((v, i) => { arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z; });
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(arr, 3));
+  const line = new Line(geo, new LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.88 }));
+  line.renderOrder = 20;
+  gizmoGroup.add(line);
+  if (markerR > 0) {
+    const mGeo = new SphereGeometry(markerR, 10, 8);
+    const mMat = new MeshBasicMaterial({ color, wireframe: true, depthTest: false, transparent: true, opacity: 0.62 });
+    for (const v of pts) {
+      const sp = new Mesh(mGeo, mMat);
+      sp.position.copy(v);
+      sp.renderOrder = 21;
+      gizmoGroup.add(sp);
+    }
+  }
+}
+addPathLine(gorge.cypressPath.trunk.map((n) => n.p), 0xffb838, 0.12);
+addPathLine(gorge.cypressPath.bough.map((n) => n.p), 0x4ef59c, 0.14);
+{
+  const rPts: Vector3[] = [];
+  for (let z = -22; z <= 16; z += 1.5) rPts.push(new Vector3(riverCenterX(z), 0.06, z));
+  addPathLine(rPts, 0x38d8f5, 0);
+}
+
+// ------------------------------------------------------------------ camera presets & scenarios
+type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory';
+type ShadeMode = 'normal' | 'ao' | 'clay' | 'wire';
+type LightMode = 'forest' | 'studio';
+
+interface CamPreset { lbl: string; target: [number, number, number]; yaw: number; pitch: number; dist: number; fov: number }
+const CAM_PRESETS: Record<CamPresetId, CamPreset> = {
+  A1_gorge:      { lbl: 'A1 Gorge',      target: [-0.8, 1.75, -2.2], yaw: 0.08, pitch: 0.06, dist: 14.0, fov: 54 },
+  B1_bough:      { lbl: 'B1 Bough',      target: [gorge.boughMid.x + 0.25, gorge.boughMid.y - 0.35, gorge.boughMid.z + 0.25], yaw: 0.12, pitch: 0.04, dist: 5.9, fov: 46 },
+  C1_macro:      { lbl: 'C1 Macro Head', target: [0, 3.0, 0], yaw: 0.35, pitch: 0.08, dist: 1.45, fov: 38 },
+  D1_emerge:     { lbl: 'D1 River Bank', target: [2.4, 0.45, 3.2], yaw: -0.35, pitch: 0.14, dist: 6.2, fov: 46 },
+  E1_mud:        { lbl: 'E1 Constrict',  target: [crocPos.x + 0.05, crocPos.y + 0.06, crocPos.z + 0.05], yaw: 0.12, pitch: 0.22, dist: 3.75, fov: 44 },
+  F1_understory: { lbl: 'F1 Understory', target: [4.2, 0.55, 5.4], yaw: -0.46, pitch: 0.09, dist: 6.2, fov: 50 },
+};
+
+const SCENARIOS: { id: SerpentScenario; lbl: string; cam: CamPresetId }[] = [
+  { id: 'bough_coil',        lbl: 'Bough Coil (B1)',   cam: 'B1_bough' },
+  { id: 'ambush_hunt',       lbl: 'Ambush Hunt ★',     cam: 'E1_mud' },
+  { id: 'tree_climb',        lbl: 'Tree Climb',        cam: 'A1_gorge' },
+  { id: 'river_emergence',   lbl: 'River Swim (D1)',   cam: 'D1_emerge' },
+  { id: 'prey_constriction', lbl: 'Constriction (E1)', cam: 'E1_mud' },
+  { id: 'root_slalom',       lbl: 'Root Slalom',       cam: 'A1_gorge' },
+  { id: 'macro_anatomy',     lbl: 'Macro Skull (C1)',  cam: 'C1_macro' },
+];
+
+let activePreset: CamPresetId = 'B1_bough';
+let shadeMode: ShadeMode = 'normal';
+let lightMode: LightMode = 'forest';
+let waterOn = true;
+let showGizmos = false;
+let paused = false;
+let simSpeed = 1.0;
+let sunAzDeg = 0;
+let sunBreak = 0.92;
+let mistDens = 0.021;
+let riverFlow = 1.0;
+let simTime = 0;
+let frameNum = 0;
+let perfMs = 0, perfAccum = 0, perfSamples = 0;
+const snapHistory: ReturnType<Titanoboa['captureSnapshot']>[] = [];
+const MAX_HIST = 180;
+
+const orbit = { yaw: 0.14, pitch: 0.04, dist: 5.7, fov: 46, target: new Vector3(), pan: new Vector3() };
+
+function focusHead(yaw = 0.42, pitch = 0.08, dist = 1.25, fov = 38) {
+  // Position camera cleanly off the right/front flank of the Titanoboa skull (C1.jpg hero macro angle!)
+  const headCenter = serpent.pos[0].clone().addScaledVector(serpent.fwd[0], 0.22);
+  orbit.target.copy(headCenter);
+  orbit.pan.set(0, 0, 0);
+  const headYaw = Math.atan2(serpent.fwd[0].x, serpent.fwd[0].z);
+  orbit.yaw = headYaw + yaw;
+  orbit.pitch = pitch;
+  orbit.dist = dist;
+  orbit.fov = fov;
+}
+
+function applyPreset(id: CamPresetId) {
+  activePreset = id;
+  if (id === 'C1_macro') {
+    focusHead(1.18, 0.09, 1.32, 36);
+  } else {
+    const c = CAM_PRESETS[id];
+    orbit.target.set(...c.target);
+    orbit.pan.set(0, 0, 0);
+    orbit.yaw = c.yaw;
+    orbit.pitch = c.pitch;
+    orbit.dist = c.dist;
+    orbit.fov = c.fov;
+  }
+  refreshUI();
+}
+
+function applyScenario(id: SerpentScenario, autoCam = true) {
+  serpent.setScenario(id);
+  simTime = 0;
+  frameNum = 0;
+  snapHistory.length = 0;
+  if (autoCam) {
+    if (id === 'ambush_hunt') {
+      activePreset = 'E1_mud';
+      orbit.target.set(-4.8, 0.72, 4.7);
+      orbit.pan.set(0, 0, 0);
+      orbit.yaw = 0.06;
+      orbit.pitch = 0.24;
+      orbit.dist = 5.4;
+      orbit.fov = 48;
+    } else {
+      const meta = SCENARIOS.find((s) => s.id === id);
+      if (meta) applyPreset(meta.cam);
+    }
+  }
+  refreshUI();
+}
+
+function applySunAzimuth(deg: number) {
+  sunAzDeg = deg;
+  const az = baseSunAz + (deg * Math.PI) / 180;
+  const ce = Math.cos(baseSunEl);
+  SKY.uSunDir.value.set(Math.sin(az) * ce, Math.sin(baseSunEl), Math.cos(az) * ce).normalize();
+  WORLD.uSunDir.value.copy(SKY.uSunDir.value);
+  sun.position.copy(SKY.uSunDir.value).multiplyScalar(120);
+}
+
+function applyLighting(mode: LightMode) {
+  lightMode = mode;
+  if (mode === 'studio') {
+    world.environmentIntensity = 1.15;
+    sun.intensity = 2.95;
+    hemi.intensity = 0.72;
+    studioAmb.intensity = 0.34;
+    studioFill.intensity = 1.18;
+  } else {
+    world.environmentIntensity = 0.86;
+    sun.intensity = 3.15;
+    hemi.intensity = 0.56;
+    studioAmb.intensity = 0.08;
+    studioFill.intensity = 0;
+  }
+}
+
+function applyShade(mode: ShadeMode) {
+  shadeMode = mode;
+  R.aoDebug = mode === 'ao';
+  if (savedMats.size > 0) {
+    for (const [m, orig] of savedMats) m.material = orig;
+    savedMats.clear();
+  }
+  if (mode === 'clay' || mode === 'wire') {
+    const ov = mode === 'clay' ? clayMat : wireMat;
+    world.traverse((o) => {
+      if (o instanceof Mesh && o !== sky) {
+        savedMats.set(o, o.material);
+        o.material = ov;
+      }
+    });
+  }
+}
+
+// ------------------------------------------------------------------ simulation & render
+const riverHeight = (x: number, z: number) => river.heightAt(x, z, simTime, riverFlow);
+
+function stepSim(dt: number, recordSnap = true) {
+  if (recordSnap) {
+    snapHistory.push(serpent.captureSnapshot());
+    if (snapHistory.length > MAX_HIST) snapHistory.shift();
+  }
+  simTime += dt;
+  frameNum++;
+  serpent.step(dt, riverHeight, wake);
+
+  if ((frameNum % 10) === 0 && waterOn) {
+    for (let i = 0; i < gorge.wakeObstructions.length; i++) {
+      const ob = gorge.wakeObstructions[i];
+      if (((frameNum / 10 + i) | 0) % 3 === 0) {
+        wake.stamp(ob.x, ob.z + ob.r * 0.45, ob.r * 1.1, 0.14 * riverFlow);
+      }
+    }
+  }
+}
+
+function stepBackFrame() {
+  paused = true;
+  const snap = snapHistory.pop();
+  if (snap) {
+    serpent.restoreSnapshot(snap);
+    simTime = snap.time;
+    frameNum = Math.max(0, frameNum - 1);
+  }
+  refreshUI();
+}
+
+function stepForwardFrame() {
+  paused = true;
+  stepSim(1 / 60, true);
+  refreshUI();
+}
+
+function seekToTime(targetSec: number) {
+  const sc = serpent.scenario;
+  applyScenario(sc, false);
+  const steps = Math.max(0, Math.round(targetSec * 60));
+  for (let i = 0; i < steps; i++) stepSim(1 / 60, i >= steps - MAX_HIST);
+  drawFrame(1 / 60);
+  refreshUI();
+}
+
+const camFocus = new Vector3();
+function drawFrame(dt: number) {
+  const t0 = performance.now();
+  camFocus.copy(orbit.target).add(orbit.pan);
+  const cp = Math.cos(orbit.pitch);
+  camera.position.set(
+    camFocus.x + Math.sin(orbit.yaw) * cp * orbit.dist,
+    camFocus.y + Math.sin(orbit.pitch) * orbit.dist,
+    camFocus.z + Math.cos(orbit.yaw) * cp * orbit.dist,
+  );
+  camera.lookAt(camFocus);
+  camera.fov = orbit.fov;
+  camera.updateProjectionMatrix();
+
+  wake.update(gl, dt, 0, 0);
+  river.mesh.visible = waterOn;
+  WATER.uTime.value = simTime;
+  WATER.uFlow.value = riverFlow;
+  WATER.uCamPos.value.copy(camera.position);
+  WATER.uWakeTex.value = wake.texture;
+  WATER.uWakeBox.value.copy(wake.box);
+  WATER.uSunAmt.value = sunBreak;
+  WORLD.uTime.value = simTime;
+  WORLD.uSunAmt.value = sunBreak;
+  SKY.uSkyTime.value = simTime;
+  SKY.uBreak.value = sunBreak;
+  R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+
+  R.render(world, water, fx, camera, simTime);
+
+  perfAccum += performance.now() - t0;
+  perfSamples++;
+  if (perfSamples >= 20) {
+    perfMs = perfAccum / perfSamples;
+    perfAccum = 0;
+    perfSamples = 0;
+  }
+  updateTelemetry();
+}
+
+// ------------------------------------------------------------------ pointer orbit, Shift+Click scent lure & hotkeys
+const raycaster = new Raycaster();
+const ndc = new Vector2();
+let dragBtn = -1, lastX = 0, lastY = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.shiftKey && e.button === 0) {
+    ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects([gorge.root, river.mesh], true);
+    if (hits.length > 0) {
+      serpent.setLure(hits[0].point);
+      if (serpent.scenario !== 'root_slalom') applyScenario('root_slalom', false);
+    }
+    return;
+  }
+  dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointerup', (e) => { dragBtn = -1; canvas.releasePointerCapture(e.pointerId); });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('pointermove', (e) => {
+  if (dragBtn < 0) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  if (dragBtn === 0) {
+    orbit.yaw -= dx * 0.0065;
+    orbit.pitch = Math.max(-1.25, Math.min(1.35, orbit.pitch + dy * 0.0065));
+  } else {
+    const right = new Vector3(Math.cos(orbit.yaw), 0, -Math.sin(orbit.yaw));
+    orbit.pan.addScaledVector(right, -dx * orbit.dist * 0.0014);
+    orbit.pan.y += dy * orbit.dist * 0.0014;
+  }
+});
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  orbit.dist = Math.max(0.65, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.0012)));
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'Space') { e.preventDefault(); paused = !paused; refreshUI(); }
+  else if (e.code === 'KeyG') {
+    showGizmos = !showGizmos;
+    gizmoGroup.visible = showGizmos;
+    serpent.gizmos.visible = showGizmos;
+    refreshUI();
+  }
+  else if (e.code === 'KeyF') { serpent.triggerStrike(); }
+  else if (e.code === 'KeyS') { prey.triggerStruggle(); }
+  else if (e.code === 'BracketLeft') { stepBackFrame(); }
+  else if (e.code === 'BracketRight') { stepForwardFrame(); }
+  else if (e.code === 'KeyH') { ui.classList.toggle('clean'); }
+  else if (e.code === 'KeyW') { waterOn = !waterOn; refreshUI(); }
+  else if (e.code === 'KeyL') { applyLighting(lightMode === 'forest' ? 'studio' : 'forest'); refreshUI(); }
+  else if (e.code === 'KeyR') { applyScenario(serpent.scenario, true); }
+});
+
+// ------------------------------------------------------------------ Studio UI
+const PRESET_LIST = Object.entries(CAM_PRESETS) as [CamPresetId, CamPreset][];
+ui.innerHTML = `
+  <aside class="lab-rail">
+    <div class="lab-head"><h1>Serpent Lab</h1><span>Paleocene · 13 m</span></div>
+    <div class="lab-sec">
+      <div class="lab-lbl"><span>Scenarios</span><span>7 Live · 60 Jts</span></div>
+      <div class="lab-grid">
+        ${SCENARIOS.map((s) => `<button class="lab-btn" data-sc="${s.id}">${s.lbl}</button>`).join('')}
+      </div>
+      <div class="lab-grid tri" style="margin-top:4px">
+        <button class="lab-btn amber" id="btn-strike">Strike (F)</button>
+        <button class="lab-btn amber" id="btn-struggle">Struggle</button>
+        <button class="lab-btn alt" id="btn-focus-head">Skull</button>
+      </div>
+      <div class="lab-slider amber" style="margin-top:4px">
+        <div class="lab-lbl"><span>Kinetic Jaw Gape</span><span id="v-jaw">0.00 rad</span></div>
+        <input id="r-jaw" type="range" min="0" max="0.78" step="0.02" value="0" />
+      </div>
+    </div>
+    <div class="lab-sec">
+      <div class="lab-lbl"><span>Visual Bible Views</span><span>A1 – F1</span></div>
+      <div class="lab-grid">
+        ${PRESET_LIST.map(([id, c]) => `<button class="lab-btn alt" data-cam="${id}">${c.lbl}</button>`).join('')}
+      </div>
+    </div>
+    <div class="lab-sec">
+      <div class="lab-lbl"><span>Shading &amp; Inspection</span><span>G · W · L</span></div>
+      <div class="lab-grid quad">
+        <button class="lab-btn amber" data-shade="normal">PBR</button>
+        <button class="lab-btn amber" data-shade="ao">AO</button>
+        <button class="lab-btn amber" data-shade="clay">Clay</button>
+        <button class="lab-btn amber" data-shade="wire">Wire</button>
+      </div>
+      <div class="lab-grid tri">
+        <button class="lab-btn amber" id="btn-light">Forest</button>
+        <button class="lab-btn alt" id="btn-water">River: On</button>
+        <button class="lab-btn" id="btn-gizmo">Gizmos (G)</button>
+      </div>
+    </div>
+    <div class="lab-sec">
+      <div class="lab-lbl"><span>Atmosphere &amp; River</span><span>Paleocene</span></div>
+      <div class="lab-slider amber">
+        <div class="lab-lbl"><span>Sun-Break Azimuth</span><span id="v-az">0°</span></div>
+        <input id="r-az" type="range" min="-180" max="180" step="5" value="0" />
+      </div>
+      <div class="lab-slider amber">
+        <div class="lab-lbl"><span>Sun-Break Shafts</span><span id="v-brk">0.92</span></div>
+        <input id="r-brk" type="range" min="0" max="1.2" step="0.02" value="0.92" />
+      </div>
+      <div class="lab-slider">
+        <div class="lab-lbl"><span>Gorge Mist Density</span><span id="v-mist">0.021</span></div>
+        <input id="r-mist" type="range" min="0" max="0.06" step="0.002" value="0.021" />
+      </div>
+      <div class="lab-slider">
+        <div class="lab-lbl"><span>River Flow Speed</span><span id="v-flow">1.0×</span></div>
+        <input id="r-flow" type="range" min="0" max="2.5" step="0.1" value="1.0" />
+      </div>
+    </div>
+  </aside>
+  <div class="lab-hint">Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
+  <aside class="lab-tel">
+    <div class="kv"><span>Perf</span><b id="t-perf">-</b></div>
+    <div class="kv"><span>Scenario</span><b id="t-sc">bough_coil</b></div>
+    <div class="kv"><span>Seg Stretch</span><b id="t-seg">1.000×</b></div>
+    <div class="kv"><span>Pen (S/B/P)</span><b id="t-pen">0.00/0.00/0.00</b></div>
+    <div class="kv"><span>Wet / Squeeze</span><b id="t-wet">0.45 · 0.00</b></div>
+    <div class="lab-tel-actions">
+      <button class="lab-btn alt" id="btn-copy-cam">Copy Cam</button>
+      <button class="lab-btn amber" id="btn-snap-png">Save PNG</button>
+    </div>
+  </aside>
+  <footer class="lab-bar">
+    <button class="lab-btn" id="btn-play" style="min-width:56px">Pause</button>
+    <button class="lab-btn" id="btn-step-back" title="Rewind 1 frame ([)">-1f</button>
+    <button class="lab-btn" id="btn-step-fwd" title="Advance 1 frame (])">+1f</button>
+    <button class="lab-btn" id="btn-reset">Reset</button>
+    <div class="sep"></div>
+    <button class="lab-btn amber" data-spd="0.25">0.25×</button>
+    <button class="lab-btn amber" data-spd="0.5">0.5×</button>
+    <button class="lab-btn amber on" data-spd="1">1×</button>
+    <div class="sep"></div>
+    <div class="lab-beats" id="hunt-beats" style="display:flex;gap:4px">
+      <button class="lab-btn alt" data-seek="1.4">Stalk</button>
+      <button class="lab-btn alt" data-seek="4.0">Strike</button>
+      <button class="lab-btn alt" data-seek="7.2">Wrap</button>
+      <button class="lab-btn alt" data-seek="10.2">Squeeze</button>
+    </div>
+    <div style="flex:1;display:flex;align-items:center;gap:6px;min-width:120px">
+      <input id="r-scrub" type="range" min="0" max="12" step="0.1" value="0" style="width:100%" />
+    </div>
+    <div class="lab-clock" id="t-clock">t=0.00s · f=0</div>
+  </footer>
+`;
+
+const $ = (s: string) => ui.querySelector(s) as HTMLElement;
+const $$ = (s: string) => Array.from(ui.querySelectorAll(s)) as HTMLElement[];
+
+$$('[data-sc]').forEach((b) => b.addEventListener('click', () => applyScenario(b.dataset.sc as SerpentScenario, true)));
+$$('[data-cam]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.cam as CamPresetId)));
+$$('[data-shade]').forEach((b) => b.addEventListener('click', () => { applyShade(b.dataset.shade as ShadeMode); refreshUI(); }));
+$('#btn-strike').addEventListener('click', () => serpent.triggerStrike());
+$('#btn-struggle').addEventListener('click', () => {
+  if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
+  prey.triggerStruggle();
+});
+$('#btn-focus-head').addEventListener('click', () => { activePreset = 'C1_macro'; focusHead(1.18, 0.09, 1.32, 36); refreshUI(); });
+$('#btn-play').addEventListener('click', () => { paused = !paused; refreshUI(); });
+$('#btn-step-back').addEventListener('click', stepBackFrame);
+$('#btn-step-fwd').addEventListener('click', stepForwardFrame);
+$('#btn-reset').addEventListener('click', () => applyScenario(serpent.scenario, true));
+$$('[data-spd]').forEach((b) => b.addEventListener('click', () => {
+  simSpeed = parseFloat(b.dataset.spd!);
+  $$('[data-spd]').forEach((el) => el.classList.toggle('on', el === b));
+}));
+$$('[data-seek]').forEach((b) => b.addEventListener('click', () => {
+  if (serpent.scenario !== 'ambush_hunt') applyScenario('ambush_hunt', true);
+  seekToTime(parseFloat(b.dataset.seek!));
+}));
+($('#r-scrub') as HTMLInputElement).addEventListener('change', (e) => {
+  seekToTime(parseFloat((e.target as HTMLInputElement).value));
+});
+$('#btn-light').addEventListener('click', () => { applyLighting(lightMode === 'forest' ? 'studio' : 'forest'); refreshUI(); });
+$('#btn-water').addEventListener('click', () => { waterOn = !waterOn; refreshUI(); });
+$('#btn-gizmo').addEventListener('click', () => {
+  showGizmos = !showGizmos;
+  gizmoGroup.visible = showGizmos;
+  serpent.gizmos.visible = showGizmos;
+  refreshUI();
+});
+
+($('#r-jaw') as HTMLInputElement).addEventListener('input', (e) => {
+  serpent.jawOverride = parseFloat((e.target as HTMLInputElement).value);
+  $('#v-jaw').textContent = `${serpent.jawOverride.toFixed(2)} rad`;
+});
+($('#r-az') as HTMLInputElement).addEventListener('input', (e) => { applySunAzimuth(parseFloat((e.target as HTMLInputElement).value)); $('#v-az').textContent = `${sunAzDeg}°`; });
+($('#r-brk') as HTMLInputElement).addEventListener('input', (e) => { sunBreak = parseFloat((e.target as HTMLInputElement).value); $('#v-brk').textContent = sunBreak.toFixed(2); });
+($('#r-mist') as HTMLInputElement).addEventListener('input', (e) => { mistDens = parseFloat((e.target as HTMLInputElement).value); $('#v-mist').textContent = mistDens.toFixed(3); });
+($('#r-flow') as HTMLInputElement).addEventListener('input', (e) => { riverFlow = parseFloat((e.target as HTMLInputElement).value); $('#v-flow').textContent = `${riverFlow.toFixed(1)}×`; });
+
+$('#btn-copy-cam').addEventListener('click', () => {
+  const f = camFocus.toArray().map((n) => +n.toFixed(2));
+  navigator.clipboard?.writeText(JSON.stringify({ target: f, yaw: +orbit.yaw.toFixed(3), pitch: +orbit.pitch.toFixed(3), dist: +orbit.dist.toFixed(2), fov: orbit.fov })).catch(() => {});
+  $('#btn-copy-cam').textContent = 'Copied!';
+  setTimeout(() => { $('#btn-copy-cam').textContent = 'Copy Cam'; }, 1200);
+});
+$('#btn-snap-png').addEventListener('click', () => {
+  drawFrame(1 / 60);
+  const a = document.createElement('a');
+  a.download = `serpent_lab_${serpent.scenario}_${activePreset}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+});
+
+function refreshUI() {
+  $$('[data-sc]').forEach((b) => b.classList.toggle('on', b.dataset.sc === serpent.scenario));
+  $$('[data-cam]').forEach((b) => b.classList.toggle('on', b.dataset.cam === activePreset));
+  $$('[data-shade]').forEach((b) => b.classList.toggle('on', b.dataset.shade === shadeMode));
+  $('#btn-play').textContent = paused ? 'Play' : 'Pause';
+  $('#btn-play').classList.toggle('on', paused);
+  $('#btn-light').textContent = lightMode === 'forest' ? 'Forest' : 'Studio';
+  $('#btn-light').classList.toggle('on', lightMode === 'studio');
+  $('#btn-water').textContent = `River: ${waterOn ? 'On' : 'Off'}`;
+  $('#btn-water').classList.toggle('on', waterOn);
+  $('#btn-gizmo').classList.toggle('on', showGizmos);
+  $('#t-sc').textContent = serpent.metrics.huntStage ? `hunt · ${serpent.metrics.huntStage}` : serpent.scenario;
+  $('#hunt-beats').style.display = serpent.scenario === 'ambush_hunt' ? 'flex' : 'none';
+}
+
+function updateTelemetry() {
+  if (ui.classList.contains('clean')) return;
+  const m = serpent.metrics;
+  $('#t-perf').textContent = `${perfMs.toFixed(1)} ms · ${R.stats.calls} dc · ${(R.stats.tris / 1000).toFixed(0)}k △`;
+  $('#t-sc').textContent = m.huntStage ? `hunt · ${m.huntStage}` : m.scenario;
+  $('#t-seg').textContent = `${m.maxSegRatio.toFixed(3)}×`;
+  $('#t-seg').style.color = m.maxSegRatio <= 1.04 ? '#7ef0a8' : '#ff7a68';
+  $('#t-pen').textContent = `${m.maxSelfPen.toFixed(2)}/${m.maxBarkPen.toFixed(2)}/${m.maxPreyPen.toFixed(2)}m`;
+  $('#t-pen').style.color = (m.maxSelfPen < 0.04 && m.maxBarkPen < 0.04 && m.maxPreyPen < 0.04) ? '#7ef0a8' : '#ff7a68';
+  $('#t-wet').textContent = `${m.wetMean.toFixed(2)} · sq ${m.squeeze.toFixed(2)}`;
+  $('#t-clock').textContent = `t=${simTime.toFixed(2)}s · f=${frameNum}`;
+  const scrub = $('#r-scrub') as HTMLInputElement;
+  if (document.activeElement !== scrub) scrub.value = String(Math.min(12, simTime));
+}
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  R.resize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+applyLighting('forest');
+applyScenario('bough_coil', true);
+
+let last = performance.now();
+function loop(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!paused) stepSim(dt * simSpeed);
+  drawFrame(paused ? 1 / 60 : dt * simSpeed);
+  if (!TEST) requestAnimationFrame(loop);
+}
+if (!TEST) requestAnimationFrame((t) => { last = t; loop(t); });
+else drawFrame(1 / 60);
+
+// ------------------------------------------------------------------ Headless automation API
+const labApi = {
+  ready: true,
+  scenario(id: SerpentScenario, autoCam = true) { applyScenario(id, autoCam); drawFrame(1 / 60); return this.state(); },
+  preset(id: CamPresetId) { applyPreset(id); drawFrame(1 / 60); },
+  focusHead(yaw = 1.18, pitch = 0.09, dist = 1.32, fov = 36) { focusHead(yaw, pitch, dist, fov); drawFrame(1 / 60); },
+  triggerStrike() { serpent.triggerStrike(); },
+  triggerStruggle() { prey.triggerStruggle(); },
+  setJaw(rad: number) { serpent.jawOverride = rad; drawFrame(1 / 60); },
+  setLure(x: number, y: number, z: number) { serpent.setLure(new Vector3(x, y, z)); },
+  setCam(opts: { target?: [number, number, number]; yaw?: number; pitch?: number; dist?: number; fov?: number }) {
+    if (opts.target) { orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); }
+    if (opts.yaw !== undefined) orbit.yaw = opts.yaw;
+    if (opts.pitch !== undefined) orbit.pitch = opts.pitch;
+    if (opts.dist !== undefined) orbit.dist = opts.dist;
+    if (opts.fov !== undefined) orbit.fov = opts.fov;
+    drawFrame(1 / 60);
+  },
+  setShade(m: ShadeMode) { applyShade(m); refreshUI(); drawFrame(1 / 60); },
+  setLight(m: LightMode) { applyLighting(m); refreshUI(); drawFrame(1 / 60); },
+  setSun(azDeg: number, brk?: number) { applySunAzimuth(azDeg); if (brk !== undefined) sunBreak = brk; drawFrame(1 / 60); },
+  setWater(on: boolean) { waterOn = on; refreshUI(); drawFrame(1 / 60); },
+  setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
+  stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },
+  stepOne(dt = 1 / 60) { stepSim(dt, false); drawFrame(dt); return this.state(); },
+  play(sec: number) {
+    const n = Math.max(1, Math.round(sec * 60));
+    for (let i = 0; i < n; i++) { stepSim(1 / 60, false); if (i === n - 1 || (i % 6) === 0) drawFrame(1 / 60); }
+    drawFrame(1 / 60);
+    return this.state();
+  },
+  perf(frames = 60) {
+    const g = gl.getContext();
+    drawFrame(1 / 60);
+    g.finish();
+    const t0 = performance.now();
+    for (let i = 0; i < frames; i++) { stepSim(1 / 60); drawFrame(1 / 60); }
+    g.finish();
+    return { ms: +((performance.now() - t0) / frames).toFixed(2), calls: R.stats.calls, tris: R.stats.tris };
+  },
+  checkNaN() {
+    const g = gl.getContext();
+    drawFrame(1 / 60);
+    const W = g.drawingBufferWidth, H = g.drawingBufferHeight;
+    const buf = new Uint8Array(W * H * 4);
+    g.readPixels(0, 0, W, H, g.RGBA, g.UNSIGNED_BYTE, buf);
+    let black = 0;
+    for (let i = 0; i < buf.length; i += 16) if (buf[i] < 2 && buf[i + 1] < 2 && buf[i + 2] < 2) black++;
+    return black;
+  },
+  state() {
+    return {
+      preset: activePreset,
+      t: +simTime.toFixed(2),
+      trunkPts: gorge.cypressPath.trunk.length,
+      boughPts: gorge.cypressPath.bough.length,
+      bvhTris: Math.round(gorge.collider.getAttribute('position').count / 3),
+      calls: R.stats.calls,
+      tris: R.stats.tris,
+      ...serpent.metrics,
+    };
+  },
+};
+(window as unknown as { __lab: typeof labApi }).__lab = labApi;
