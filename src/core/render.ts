@@ -83,7 +83,7 @@ export class Renderer {
     this.copyM.depthFunc = AlwaysDepth;
 
     this.aoM = fs(AO_FS, {
-      tD: { value: null }, px: { value: new Vector2() }, uH: { value: 1 },
+      tD: { value: null }, px: { value: new Vector2() }, uRes: { value: new Vector2(1, 1) }, uH: { value: 1 },
       uInvProj: { value: new Matrix4() }, uProj: { value: new Matrix4() }, uSunV: { value: new Vector3() }, uCS: { value: 0 },
     });
     this.aoBlurM = fs(AO_BLUR_FS, { tA: { value: null }, px: { value: new Vector2() } });
@@ -122,7 +122,7 @@ export class Renderer {
       { tC: { value: null }, tD: { value: null }, sun: { value: new Vector2() }, amt: { value: 0 } });
 
     this.dofM = fs(DOF_FS, {
-      tC: { value: null }, tD: { value: null }, px: { value: new Vector2() },
+      tC: { value: null }, tD: { value: null }, px: { value: new Vector2() }, uRes: { value: new Vector2(1, 1) },
       uInvProj: { value: new Matrix4() }, uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 },
     });
 
@@ -166,9 +166,11 @@ export class Renderer {
       type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, depthBuffer: true, stencilBuffer: false,
     });
     this.aoM.uniforms.px.value.set(1 / W, 1 / H);
+    this.aoM.uniforms.uRes.value.set(W, H);
     this.aoM.uniforms.uH.value = H;
-    this.aoBlurM.uniforms.px.value.set(2 / W, 2 / H);
+    this.aoBlurM.uniforms.px.value.set(1 / this.aoRT.width, 1 / this.aoRT.height);
     this.dofM.uniforms.px.value.set(1 / W, 1 / H);
+    this.dofM.uniforms.uRes.value.set(W, H);
     this.sceneRT = mk(W, H, true, this.msaa);
     this.compRT = mk(W, H, true);
     this.bloom = [mk(W >> 1, H >> 1, false), mk(W >> 2, H >> 2, false), mk(W >> 3, H >> 3, false), mk(W >> 4, H >> 4, false)];
@@ -304,15 +306,25 @@ export class Renderer {
 }
 
 const AO_FS = /* glsl */ `
-varying vec2 vUv; uniform sampler2D tD; uniform vec2 px; uniform float uH, uCS; uniform mat4 uInvProj, uProj; uniform vec3 uSunV;
-vec3 vp(vec2 u){ float d = texture2D(tD, u).r; vec4 p = uInvProj * vec4(u * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+varying vec2 vUv; uniform sampler2D tD; uniform vec2 px, uRes; uniform float uH, uCS; uniform mat4 uInvProj, uProj; uniform vec3 uSunV;
+// Snap every NearestFilter depth fetch to an exact full-res texel center so half-res UVs never land on a texel boundary!
+vec3 vpTc(vec2 tc){
+  vec2 c = clamp(tc, vec2(0.0), uRes - 1.0);
+  vec2 u = (c + 0.5) * px;
+  float d = texture2D(tD, u).r;
+  vec4 p = uInvProj * vec4(u * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
+vec3 vp(vec2 u){ return vpTc(floor(u * uRes)); }
 const float HPI = 1.57079633;
 void main(){
-  float d0 = texture2D(tD, vUv).r;
+  vec2 tc0 = clamp(floor(gl_FragCoord.xy) * 2.0, vec2(0.0), uRes - 1.0);
+  vec2 uv0 = (tc0 + 0.5) * px;
+  float d0 = texture2D(tD, uv0).r;
   if (d0 >= 1.0) { gl_FragColor = vec4(1.0, 1.0, 1e4, 1.0); return; }
-  vec3 P = vp(vUv); float dist = -P.z;
+  vec3 P = vpTc(tc0); float dist = -P.z;
   if (dist < 0.25) { gl_FragColor = vec4(1.0, 1.0, dist, 1.0); return; }
-  vec3 pR = vp(vUv + vec2(px.x, 0.0)), pL = vp(vUv - vec2(px.x, 0.0)), pU = vp(vUv + vec2(0.0, px.y)), pD = vp(vUv - vec2(0.0, px.y));
+  vec3 pR = vpTc(tc0 + vec2(1.0, 0.0)), pL = vpTc(tc0 - vec2(1.0, 0.0)), pU = vpTc(tc0 + vec2(0.0, 1.0)), pD = vpTc(tc0 - vec2(0.0, 1.0));
   vec3 dX = abs(pR.z - P.z) < abs(P.z - pL.z) ? pR - P : P - pL;
   vec3 dY = abs(pU.z - P.z) < abs(P.z - pD.z) ? pU - P : P - pD;
   vec3 V = normalize(-P); vec3 N = normalize(cross(dX, dY)); if (dot(N, V) < 0.0) N = -N;
@@ -338,7 +350,7 @@ void main(){
       for (int j = 0; j < 6; j++) {
         float t = (float(j) + ign2) / 6.0; t *= t;
         vec2 off = om * max(t * rPix, float(j) + 1.0) * px;
-        vec3 s0 = vp(vUv + off) - P, s1 = vp(vUv - off) - P;
+        vec3 s0 = vp(uv0 + off) - P, s1 = vp(uv0 - off) - P;
         float l0 = length(s0), l1 = length(s1);
         h0c = max(h0c, mix(lo0, dot(s0, V) / max(l0, 1e-4), clamp(l0 * fMul + fAdd, 0.0, 1.0)));
         h1c = max(h1c, mix(lo1, dot(s1, V) / max(l1, 1e-4), clamp(l1 * fMul + fAdd, 0.0, 1.0)));
@@ -381,7 +393,7 @@ void main(){
 const DOF_FS = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D tC, tD;
-uniform vec2 px;
+uniform vec2 px, uRes;
 uniform mat4 uInvProj;
 uniform float uFocusDist, uDofAmt;
 float viewZ(float d){ vec4 c = uInvProj * vec4(0.0, 0.0, d * 2.0 - 1.0, 1.0); return -c.z / c.w; }
@@ -392,8 +404,9 @@ float calcCoc(float z, float focus, float amt){
   return clamp((diff / max(z, 0.35)) * amt * 1.40 * k, 0.0, 1.0);
 }
 void main(){
-  vec3 col = texture2D(tC, vUv).rgb;
-  float d0 = texture2D(tD, vUv).r;
+  vec2 uv0 = (clamp(floor(gl_FragCoord.xy) * 2.0, vec2(0.0), uRes - 1.0) + 0.5) * px;
+  vec3 col = texture2D(tC, uv0).rgb;
+  float d0 = texture2D(tD, uv0).r;
   float z0 = d0 >= 0.9999 ? 120.0 : viewZ(d0);
   float coc0 = calcCoc(z0, uFocusDist, uDofAmt);
   if (coc0 < 0.035) { gl_FragColor = vec4(col, 0.0); return; }
@@ -405,8 +418,9 @@ void main(){
     float fi = (float(i) + 0.5) / 12.0;
     float r = sqrt(fi) * maxR;
     float ang = float(i) * 2.3999632 + ign;
-    vec2 suv = clamp(vUv + vec2(cos(ang), sin(ang)) * r * px, 0.003, 0.997);
-    float ds = texture2D(tD, suv).r;
+    vec2 suv = clamp(uv0 + vec2(cos(ang), sin(ang)) * r * px, 0.003, 0.997);
+    vec2 sdc = (clamp(floor(suv * uRes), vec2(0.0), uRes - 1.0) + 0.5) * px;
+    float ds = texture2D(tD, sdc).r;
     float zs = ds >= 0.9999 ? 120.0 : viewZ(ds);
     float cocS = calcCoc(zs, uFocusDist, uDofAmt);
     float fgGuard = (zs < z0 - 0.16) ? smoothstep(0.05, 0.28, cocS) : 1.0;

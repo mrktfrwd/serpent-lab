@@ -170,11 +170,12 @@ def build_loft_part(name, n_len, n_rad, profile_fn, uv_scale_u=1.0, uv_off_u=0.0
 
 def build_torso(croc_mat):
     def prof(u, ang):
-        z = -0.62 + u * 1.28  # slightly longer armored torso so legs & neck sit clearly outside coils!
+        # Sleek E1-accurate Paleocene dyrosaurid torso (z = -1.14 .. +0.96 -> clean 1.84 m thoracic span between legs!)
+        z = -1.14 + u * 2.10
         mid = math.sin(u * math.pi)
-        half_w = 0.162 + mid * 0.088
-        top_h = 0.132 + mid * 0.052
-        bot_h = 0.108 + mid * 0.028
+        half_w = 0.172 + mid * 0.092
+        top_h = 0.138 + mid * 0.056
+        bot_h = 0.112 + mid * 0.030
 
         sa, ca = math.sin(ang), math.cos(ang)
         x = math.copysign(abs(sa) ** 0.85, sa) * half_w
@@ -188,7 +189,7 @@ def build_torso(croc_mat):
             y += keel * 0.028
         return x, y, z
 
-    mesh, meta = build_loft_part("CrocTorso", 44, 40, prof, uv_scale_u=1.3, uv_off_u=0.0)
+    mesh, meta = build_loft_part("CrocTorso", 56, 40, prof, uv_scale_u=1.9, uv_off_u=0.0)
     obj = bpy.data.objects.new("CrocTorso", mesh)
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(croc_mat)
@@ -197,7 +198,7 @@ def build_torso(croc_mat):
     obj.shape_key_add(name="Basis", from_mix=False)
     sk = obj.shape_key_add(name="RibCompress", from_mix=False)
     for vi, (_, _, x, y, z) in enumerate(meta):
-        mid_k = math.exp(-((z / 0.38) ** 2))
+        mid_k = math.exp(-(((z + 0.08) / 0.62) ** 2))
         sk.data[vi].co = gltf_v(x * (1.0 - 0.16 * mid_k), y * (1.0 - 0.12 * mid_k), z)
     return obj
 
@@ -223,9 +224,10 @@ def build_head_and_jaw(parent_torso, croc_mat, teeth_mat, eye_mat):
         y += boss
         return x, y, z
 
-    m_head, _ = build_loft_part("CrocHead", 40, 32, head_prof, uv_scale_u=0.80, uv_off_u=1.3)
+    m_head, _ = build_loft_part("CrocHead", 40, 32, head_prof, uv_scale_u=0.80, uv_off_u=1.9)
     obj_head = bpy.data.objects.new("CrocHead", m_head)
-    obj_head.location = gltf_v(0.0, 0.03, 0.60)
+    obj_head.location = gltf_v(0.0, 0.03, 0.90)
+    obj_head.scale = (1.06, 1.06, 1.08)
     obj_head.parent = parent_torso
     bpy.context.collection.objects.link(obj_head)
     obj_head.data.materials.append(croc_mat)
@@ -328,11 +330,11 @@ def build_head_and_jaw(parent_torso, croc_mat, teeth_mat, eye_mat):
 
 def build_tail(parent_torso, croc_mat):
     def tail_prof(u, ang):
-        zr = 0.04 - u * 1.42
+        zr = 0.04 - u * 1.66
         taper = (1.0 - u * 0.86) ** 0.92
-        half_w = 0.148 * taper * (1.0 - 0.28 * smoothstep(0.3, 1.0, u))
-        top_h = 0.132 * taper
-        bot_h = 0.102 * taper
+        half_w = 0.156 * taper * (1.0 - 0.28 * smoothstep(0.3, 1.0, u))
+        top_h = 0.138 * taper
+        bot_h = 0.106 * taper
 
         sa, ca = math.sin(ang), math.cos(ang)
         x = math.copysign(abs(sa) ** 0.86, sa) * half_w
@@ -345,12 +347,12 @@ def build_tail(parent_torso, croc_mat):
             dbl = math.exp(-((abs(sa) - 0.24) / 0.10) ** 2) * double_k
             sgl = math.exp(-((abs(sa) / 0.12) ** 2)) * single_k
             crest = (dbl + sgl * 1.30) * (0.25 + 0.75 * saw) * smoothstep(0.34, 0.82, ca) * (1.0 - u * 0.42)
-            y += crest * 0.062
+            y += crest * 0.064
         return x, y, zr
 
-    mesh, meta = build_loft_part("CrocTail", 46, 30, tail_prof, uv_scale_u=1.45, uv_off_u=2.75)
+    mesh, meta = build_loft_part("CrocTail", 48, 30, tail_prof, uv_scale_u=1.65, uv_off_u=2.75)
     obj = bpy.data.objects.new("CrocTail", mesh)
-    obj.location = gltf_v(0.0, 0.01, -0.58)
+    obj.location = gltf_v(0.0, 0.01, -1.08)
     obj.parent = parent_torso
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(croc_mat)
@@ -367,12 +369,12 @@ def build_tail(parent_torso, croc_mat):
 
 
 def build_limbs(parent_torso, croc_mat):
-    """4 muscular sprawling legs positioned slightly fore & aft of the thoracic constriction zone (E1.jpg!)."""
+    """4 muscular sprawling legs positioned cleanly fore (+0.82) & aft (-1.02) of the thoracic constriction coils (E1.jpg!)."""
     defs = [
-        ("LegFL",  1.0,  0.18, -0.02,  0.46, 0.98),
-        ("LegFR", -1.0, -0.18, -0.02,  0.46, 0.98),
-        ("LegBL",  1.0,  0.17, -0.02, -0.48, 1.14),
-        ("LegBR", -1.0, -0.17, -0.02, -0.48, 1.14),
+        ("LegFL",  1.0,  0.19, -0.02,  0.82, 1.06),
+        ("LegFR", -1.0, -0.19, -0.02,  0.82, 1.06),
+        ("LegBL",  1.0,  0.18, -0.02, -1.02, 1.18),
+        ("LegBR", -1.0, -0.18, -0.02, -1.02, 1.18),
     ]
     for name, sx, px, py, pz, sc in defs:
         bm = bmesh.new()

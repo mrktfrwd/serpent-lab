@@ -56,12 +56,12 @@ for (const s of scenarios) {
   }, s);
   scStats[s.id] = {
     seg: res.maxSegRatio, selfPen: res.maxSelfPen, barkPen: res.maxBarkPen,
-    preyPen: res.maxPreyPen, squeeze: res.squeeze, stage: res.huntStage, move: res.move,
+    preyPen: res.maxPreyPen, limbPen: res.maxLimbPen, squeeze: res.squeeze, stage: res.huntStage, move: res.move,
   };
   check(
     `serpent/${s.id} inextensible & collision-free`,
     Number.isFinite(res.maxSegRatio) && res.maxSegRatio <= 1.04
-      && res.maxSelfPen < 0.04 && res.maxBarkPen < 0.04 && res.maxPreyPen < 0.04,
+      && res.maxSelfPen < 0.04 && res.maxBarkPen < 0.04 && res.maxPreyPen < 0.04 && res.maxLimbPen < 0.02,
     scStats[s.id],
   );
 }

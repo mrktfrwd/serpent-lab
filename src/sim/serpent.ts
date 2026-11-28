@@ -63,6 +63,7 @@ export interface SerpentMetrics {
   maxSelfPen: number;
   maxBarkPen: number;
   maxPreyPen: number;
+  maxLimbPen: number;
   chinClearance: number;
   wetMean: number;
   contactCount: number;
@@ -229,6 +230,7 @@ export class Titanoboa {
   private macroArc: number[] = [];
   private constrictLocal: Vector3[] = []; // stored in crocodile local space!
   private constrictArc: number[] = [];
+  private constrictTailArc = 7.2;
   private ambushReadyPos: Vector3[] = [];
   private prey: DyrosauridPrey | null = null;
   private huntSplashDone = false;
@@ -286,6 +288,7 @@ export class Titanoboa {
     maxSelfPen: 0,
     maxBarkPen: 0,
     maxPreyPen: 0,
+    maxLimbPen: 0,
     chinClearance: 1,
     wetMean: 0.45,
     contactCount: 0,
@@ -635,44 +638,58 @@ export class Titanoboa {
     this.macroArc = computeArcs(this.macroCurve);
 
     // 5. E1 Tight Ellipsoidal Multi-Loop Dyrosaurid Constriction Curve (in CROCODILE LOCAL SPACE!)
-    //    Fits tightly around the croc's actual chest/waist between forelegs (z=+0.46) & hindlegs (z=-0.48)
-    //    so ZERO hollow circular tunnel gap appears and both bracing legs & serrated tail show clearly (E1.jpg!)
+    //    Fits strictly between forelegs (z=+0.82) & hindlegs (z=-1.02) with tangent-continuous mud tail exit
+    //    so ALL 4 bracing limbs and the serrated tail remain 100% collision-free from every 360 deg angle (E1.jpg!)
     const rawLocal: Vector3[] = [];
-    // Predator head braced right atop the croc's shoulders/neck base facing forward alongside snout (exact E1.jpg!)
-    rawLocal.push(new Vector3(0.02, 0.34, 0.56));
-    rawLocal.push(new Vector3(0.11, 0.36, 0.42));
+    // Predator head braced cleanly atop the croc's shoulders/neck base facing forward alongside snout (exact E1.jpg!)
+    rawLocal.push(new Vector3(0.00, 0.39, 0.92));
+    rawLocal.push(new Vector3(0.08, 0.41, 0.70));
 
     const cSteps = 180;
+    const nCoils = 2.60;
+    const zStart = 0.52;
+    const coilPitch = 0.47;
+    const th0 = 0.28;
     for (let i = 0; i <= cSteps; i++) {
       const u = i / cSteps;
-      // Tight diagonal stacked coils spanning z = +0.38 .. -0.78 (keeping front legs at +0.46 & snout fully exposed!)
-      const zAlong = 0.38 - u * 1.18 + Math.sin(u * Math.PI * 2.0 * 3.35) * 0.032;
-      const theta = 0.30 + u * Math.PI * 2.0 * 3.35;
+      // Tight stacked coils spanning z = +0.52 .. -0.70 (leaving forelegs at +0.82 & hindlegs at -1.02 cleanly exposed!)
+      const zAlong = zStart - u * nCoils * coilPitch;
+      const theta = th0 + u * Math.PI * 2.0 * nCoils;
       // Match tapered anatomical croc cross-section: broader mid-chest, tighter shoulders & pelvis!
-      const torsoEnv = 0.80 + 0.20 * Math.sin(clamp((zAlong + 0.55) / 1.0, 0, 1) * Math.PI);
-      const rPreyX = 0.168 * torsoEnv;
-      const rPreyY = 0.140 * torsoEnv;
-      const rSnake = 0.215 + Math.sin(u * Math.PI) * 0.038 - smoothstep(0.68, 1.0, u) * 0.095;
-      const rx = rPreyX + rSnake + 0.012;
-      const ry = rPreyY + rSnake + 0.008;
+      const torsoEnv = 0.84 + 0.16 * Math.sin(clamp((zAlong + 1.02) / 1.84, 0, 1) * Math.PI);
+      const rPreyX = 0.178 * torsoEnv;
+      const rPreyY = 0.148 * torsoEnv;
+      const rSnake = 0.215 + Math.sin(u * Math.PI) * 0.044 - smoothstep(0.70, 1.0, u) * 0.068;
+      const rx = rPreyX + rSnake + 0.016;
+      const ry = rPreyY + rSnake + 0.012;
       // Local croc frame: +Z forward, +Y up, +X left
       const lx = Math.sin(theta) * rx;
       const ly = Math.cos(theta) * ry + 0.035;
       rawLocal.push(new Vector3(lx, ly, zAlong));
     }
+    const coilEndIdx = rawLocal.length - 1;
 
-    // Distal whip tail curling behind croc's hind leg onto wet riverbank mud
-    const tailEnd = rawLocal[rawLocal.length - 1];
-    for (let k = 1; k <= 24; k++) {
-      const u = k / 24;
-      rawLocal.push(new Vector3(
-        tailEnd.x + Math.sin(u * 2.4) * 0.68 - u * 0.55,
-        -0.14 - u * 0.05,
-        tailEnd.z - u * 2.0,
-      ));
+    // Tangent-continuous distal whip tail exiting wide laterally clear of hind legs & croc tail onto wet riverbank mud!
+    const tailP = rawLocal[coilEndIdx].clone();
+    const tailV = rawLocal[coilEndIdx].clone().sub(rawLocal[coilEndIdx - 1]).normalize();
+    const exitSide = tailV.x >= 0 ? 1 : -1;
+    const goalDir = new Vector3();
+    for (let k = 1; k <= 64; k++) {
+      const u = k / 64;
+      if (u < 0.24) {
+        goalDir.set(exitSide * 0.94, -0.32, -0.15).normalize();
+      } else {
+        const w = (u - 0.24) / 0.76;
+        goalDir.set(exitSide * 0.20 + Math.cos(w * 4.2) * 0.38, 0.0, -0.96).normalize();
+      }
+      tailV.multiplyScalar(0.80).addScaledVector(goalDir, 0.20).normalize();
+      tailP.addScaledVector(tailV, 0.11);
+      if (tailP.y < -0.14) tailP.y = -0.14;
+      rawLocal.push(tailP.clone());
     }
     this.constrictLocal = rawLocal;
     this.constrictArc = computeArcs(rawLocal);
+    this.constrictTailArc = this.constrictArc[coilEndIdx];
   }
 
   private sampleArcCurve(pts: Vector3[], arcs: number[], arc: number, out: Vector3) {
@@ -694,7 +711,7 @@ export class Titanoboa {
     if (this.prey) {
       out.applyQuaternion(this.prey.root.quaternion).add(this.prey.root.position);
       // Keep distal mud-resting tail grounded cleanly on heightfield
-      if (arc > this.constrictArc[this.constrictArc.length - 25]) {
+      if (arc > this.constrictTailArc + 0.35) {
         out.y = Math.max(out.y, this.gorge.heightAt(out.x, out.z) + 0.08);
       }
     }
@@ -1046,7 +1063,7 @@ export class Titanoboa {
       this.enforceLength(true, pinIdx);
       this.enforceLength(false, pinIdx);
     }
-    const { barkPen: maxBarkPen, preyPen: maxPreyPen } = this.resolveWorldAndCypress(isArboreal, true);
+    const { barkPen: maxBarkPen, preyPen: maxPreyPen, limbPen: maxLimbPen } = this.resolveWorldAndCypress(isArboreal, true);
     const maxSelfPen = this.resolveSelfCollision(true);
     this.enforceLength(true, pinIdx);
     this.enforceLength(false, pinIdx);
@@ -1075,6 +1092,7 @@ export class Titanoboa {
       maxSelfPen: +maxSelfPen.toFixed(4),
       maxBarkPen: +maxBarkPen.toFixed(4),
       maxPreyPen: +maxPreyPen.toFixed(4),
+      maxLimbPen: +maxLimbPen.toFixed(4),
       chinClearance: +this.lastChinClearance.toFixed(4),
       wetMean: +(wetSum / N).toFixed(2),
       contactCount: contacts,
@@ -1326,7 +1344,7 @@ export class Titanoboa {
 
     for (let i = 0; i < N; i++) {
       this.sampleConstrictWorld(this.arcM[i], target);
-      if (i >= 3 && i <= 46) {
+      if (i >= 3 && i <= 34) {
         const wave = 0.5 + 0.5 * Math.sin(t * 3.8 - i * 0.32);
         const pullIn = (0.010 + sq * 0.026) * (0.45 + 0.55 * wave);
         _a.subVectors(target, center);
@@ -1479,9 +1497,10 @@ export class Titanoboa {
     }
   }
 
-  private resolveWorldAndCypress(isArboreal: boolean, recordSquishPass = false): { barkPen: number; preyPen: number } {
+  private resolveWorldAndCypress(isArboreal: boolean, recordSquishPass = false): { barkPen: number; preyPen: number; limbPen: number } {
     let maxBarkPen = 0;
     let maxPreyPen = 0;
+    let maxLimbPen = 0;
     const trunk = this.gorge.cypressPath.trunk;
     const bough = this.gorge.cypressPath.bough;
 
@@ -1527,7 +1546,7 @@ export class Titanoboa {
       const r = this.rad[i];
 
       const gy = this.gorge.heightAt(p.x, p.z);
-      const mudYield = preyActive && i >= 3 && i <= 46 ? 0.24 : 0.0;
+      const mudYield = preyActive && i >= 3 && i <= 34 ? 0.24 : 0.0;
       const floorY = gy + r * 0.84 - mudYield;
       if (p.y < floorY) {
         p.y = floorY;
@@ -1565,7 +1584,7 @@ export class Titanoboa {
             }
           }
         }
-        if (i >= 3 && i <= 46) {
+        if (i >= 3 && i <= 34) {
           closestPointOnSegment(p, this.prey.capsules[0].a, this.prey.capsules[0].b, _b);
           _c.subVectors(p, _b);
           if (_c.lengthSq() > 1e-5) {
@@ -1575,7 +1594,7 @@ export class Titanoboa {
         }
       }
 
-      if ((!isArboreal || p.y < 2.2) && !(preyActive && i >= 3 && i <= 46)) {
+      if ((!isArboreal || p.y < 2.2) && !(preyActive && i >= 3 && i <= 34)) {
         const res = this.gorge.bvh.closestPointToPoint(p, _hit, 0, r + 0.08);
         if (res && res.distance < r * 0.96) {
           _d.subVectors(p, res.point);
@@ -1593,7 +1612,38 @@ export class Titanoboa {
         }
       }
     }
-    return { barkPen: maxBarkPen, preyPen: maxPreyPen };
+
+    // Exact segment-vs-capsule collision against ALL 4 crocodile limbs (8 live capsules) -> zero arm/leg clipping!
+    if (preyActive && this.prey) {
+      const limbs = this.prey.limbCapsules;
+      for (let i = 0; i < N - 1; i++) {
+        const a0 = this.pos[i], a1 = this.pos[i + 1];
+        const rS = (this.rad[i] + this.rad[i + 1]) * 0.5;
+        for (let lIdx = 0; lIdx < limbs.length; lIdx++) {
+          const cap = limbs[lIdx];
+          const minR = cap.r + rS + 0.012;
+          const res = closestSegSeg(a0, a1, cap.a, cap.b, _a, _b);
+          if (res.distSq < minR * minR) {
+            const d = Math.sqrt(res.distSq);
+            const pen = minR - d;
+            if (pen > maxLimbPen) maxLimbPen = pen;
+            if (pen > maxPreyPen) maxPreyPen = pen;
+            if (d > 1e-5) _c.subVectors(_a, _b).divideScalar(d); else _c.set(0, 1, 0);
+            const w0 = 1 - res.s, w1 = res.s;
+            const normW = Math.max(0.25, w0 * w0 + w1 * w1);
+            const step = pen / normW;
+            a0.addScaledVector(_c, step * w0);
+            a1.addScaledVector(_c, step * w1);
+            if (recordSquishPass) {
+              this.recordSquish(i, _c.x, _c.y, _c.z, 0.72 * w0);
+              this.recordSquish(i + 1, _c.x, _c.y, _c.z, 0.72 * w1);
+            }
+          }
+        }
+      }
+    }
+
+    return { barkPen: maxBarkPen, preyPen: maxPreyPen, limbPen: maxLimbPen };
   }
 
   private resolveSelfCollision(recordSquishPass = false): number {

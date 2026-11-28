@@ -119,6 +119,7 @@ export class DyrosauridPrey {
   private jaw: Mesh | null = null;
   private tail: Mesh | null = null;
   private legs: Mesh[] = [];
+  private legMap = new Map<string, Mesh>();
 
   time = 0;
   struggleTimer = 0;
@@ -136,13 +137,26 @@ export class DyrosauridPrey {
 
   readonly torsoCenter = new Vector3();
   readonly torsoAxis = new Vector3(1, 0, 0);
-  // Multi-capsule anatomical hull (chest, abdomen, pelvis, head/snout, tail) -> coils hug actual torso contour!
+  // Multi-capsule anatomical hull (chest, shoulder, pelvis, head/snout, live whipping tail) -> coils hug actual torso contour!
   readonly capsules: PreyCapsule[] = [
-    { a: new Vector3(), b: new Vector3(), r: 0.165 }, // 0: main mid-thorax (slightly broader!)
-    { a: new Vector3(), b: new Vector3(), r: 0.135 }, // 1: anterior shoulder / neck base
-    { a: new Vector3(), b: new Vector3(), r: 0.135 }, // 2: posterior waist / pelvis
-    { a: new Vector3(), b: new Vector3(), r: 0.105 }, // 3: head & long dyrosaurid snout
-    { a: new Vector3(), b: new Vector3(), r: 0.095 }, // 4: muscular tail base
+    { a: new Vector3(), b: new Vector3(), r: 0.172 }, // 0: main mid-thorax (z = -0.58 .. +0.52)
+    { a: new Vector3(), b: new Vector3(), r: 0.145 }, // 1: anterior shoulder / neck base (z = +0.52 .. +0.92)
+    { a: new Vector3(), b: new Vector3(), r: 0.145 }, // 2: posterior waist / pelvis (z = -1.08 .. -0.58)
+    { a: new Vector3(), b: new Vector3(), r: 0.112 }, // 3: head & long dyrosaurid snout (z = +0.92 .. +1.68)
+    { a: new Vector3(), b: new Vector3(), r: 0.102 }, // 4: muscular swimming tail (tracks live CrocTail matrixWorld!)
+  ];
+  // 8 exact live world-space capsules (upper + forearm/shin) for all 4 legs -> guarantees ZERO limb-through-coil clipping!
+  readonly limbCapsules: PreyCapsule[] = Array.from({ length: 8 }, () => ({ a: new Vector3(), b: new Vector3(), r: 0.06 }));
+
+  private static readonly LIMB_DEFS: {
+    name: string; sx: number; sc: number; isFront: boolean;
+    p0: [number, number, number]; p1: [number, number, number]; p3: [number, number, number];
+    rUp: number; rLo: number;
+  }[] = [
+    { name: 'LegFL', sx:  1, sc: 1.06, isFront: true,  p0: [0, 0.02, 0], p1: [ 0.180, 0.01,  0.085], p3: [ 0.297, -0.143,  0.276], rUp: 0.070, rLo: 0.050 },
+    { name: 'LegFR', sx: -1, sc: 1.06, isFront: true,  p0: [0, 0.02, 0], p1: [-0.180, 0.01,  0.085], p3: [-0.297, -0.143,  0.276], rUp: 0.070, rLo: 0.050 },
+    { name: 'LegBL', sx:  1, sc: 1.18, isFront: false, p0: [0, 0.02, 0], p1: [ 0.201, 0.01, -0.118], p3: [ 0.330, -0.159,  0.071], rUp: 0.078, rLo: 0.055 },
+    { name: 'LegBR', sx: -1, sc: 1.18, isFront: false, p0: [0, 0.02, 0], p1: [-0.201, 0.01, -0.118], p3: [-0.330, -0.159,  0.071], rUp: 0.078, rLo: 0.055 },
   ];
 
   constructor(pos: Vector3, yawRad: number) {
@@ -169,7 +183,7 @@ export class DyrosauridPrey {
       else if (o.name === 'CrocHead') { o.material = hideMat; this.head = o; }
       else if (o.name === 'CrocLowerJaw') { o.material = hideMat; this.jaw = o; }
       else if (o.name === 'CrocTail') { o.material = hideMat; this.tail = o; }
-      else if (o.name.startsWith('Leg')) { o.material = hideMat; this.legs.push(o); }
+      else if (o.name.startsWith('Leg')) { o.material = hideMat; this.legs.push(o); this.legMap.set(o.name, o); }
       else if (o.name.includes('Teeth')) { o.material = teethMat; }
       else if (o.name.includes('Eye')) { o.material = eyeMat; }
     });
@@ -239,30 +253,60 @@ export class DyrosauridPrey {
     this.torsoCenter.copy(this.root.position).add(new Vector3(0, 0.035, 0));
 
     const sqComp = 1.0 - this.squeezeLevel * 0.08;
-    // 0: Mid-thorax barrel (z = -0.34 .. +0.34)
-    this.capsules[0].a.copy(this.torsoCenter).addScaledVector(fwd, -0.34);
-    this.capsules[0].b.copy(this.torsoCenter).addScaledVector(fwd, 0.34);
-    this.capsules[0].r = 0.162 * sqComp;
+    // 0: Mid-thorax barrel (z = -0.58 .. +0.52)
+    this.capsules[0].a.copy(this.torsoCenter).addScaledVector(fwd, -0.58);
+    this.capsules[0].b.copy(this.torsoCenter).addScaledVector(fwd, 0.52);
+    this.capsules[0].r = 0.172 * sqComp;
 
-    // 1: Shoulder / neck taper (z = +0.34 .. +0.58)
-    this.capsules[1].a.copy(this.torsoCenter).addScaledVector(fwd, 0.34);
-    this.capsules[1].b.copy(this.torsoCenter).addScaledVector(fwd, 0.58);
-    this.capsules[1].r = 0.132 * sqComp;
+    // 1: Shoulder / neck base (z = +0.52 .. +0.92)
+    this.capsules[1].a.copy(this.torsoCenter).addScaledVector(fwd, 0.52);
+    this.capsules[1].b.copy(this.torsoCenter).addScaledVector(fwd, 0.92);
+    this.capsules[1].r = 0.145 * sqComp;
 
-    // 2: Pelvis taper (z = -0.58 .. -0.34)
-    this.capsules[2].a.copy(this.torsoCenter).addScaledVector(fwd, -0.58);
-    this.capsules[2].b.copy(this.torsoCenter).addScaledVector(fwd, -0.34);
-    this.capsules[2].r = 0.134 * sqComp;
+    // 2: Pelvis / waist (z = -1.08 .. -0.58)
+    this.capsules[2].a.copy(this.torsoCenter).addScaledVector(fwd, -1.08);
+    this.capsules[2].b.copy(this.torsoCenter).addScaledVector(fwd, -0.58);
+    this.capsules[2].r = 0.145 * sqComp;
 
-    // 3: Head & long dyrosaurid snout (z = +0.66 .. +1.28)
-    this.capsules[3].a.copy(this.torsoCenter).addScaledVector(fwd, 0.66);
-    this.capsules[3].b.copy(this.torsoCenter).addScaledVector(fwd, 1.28);
-    this.capsules[3].r = 0.105;
+    // 3: Head & long dyrosaurid snout (z = +0.94 .. +1.68)
+    this.capsules[3].a.copy(this.torsoCenter).addScaledVector(fwd, 0.94);
+    this.capsules[3].b.copy(this.torsoCenter).addScaledVector(fwd, 1.68);
+    this.capsules[3].r = 0.112;
 
-    // 4: Muscular swimming tail (z = -0.62 .. -1.65)
-    this.capsules[4].a.copy(this.torsoCenter).addScaledVector(fwd, -0.62);
-    this.capsules[4].b.copy(this.torsoCenter).addScaledVector(fwd, -1.65);
-    this.capsules[4].r = 0.095;
+    // 4: Muscular swimming tail tracking live CrocTail world matrix!
+    if (this.tail) {
+      this.capsules[4].a.set(0, 0.02, 0.0).applyMatrix4(this.tail.matrixWorld);
+      this.capsules[4].b.set(0, 0.0, -1.52).applyMatrix4(this.tail.matrixWorld);
+    } else {
+      this.capsules[4].a.copy(this.torsoCenter).addScaledVector(fwd, -1.08);
+      this.capsules[4].b.copy(this.torsoCenter).addScaledVector(fwd, -2.60);
+    }
+    this.capsules[4].r = 0.102;
+
+    // Live world-space limb capsules (2 per leg: upper arm/thigh + forearm/shin/foot)
+    for (let i = 0; i < DyrosauridPrey.LIMB_DEFS.length; i++) {
+      const d = DyrosauridPrey.LIMB_DEFS[i];
+      const leg = this.legMap.get(d.name);
+      const cUp = this.limbCapsules[i * 2];
+      const cLo = this.limbCapsules[i * 2 + 1];
+      if (leg) {
+        cUp.a.set(...d.p0).applyMatrix4(leg.matrixWorld);
+        cUp.b.set(...d.p1).applyMatrix4(leg.matrixWorld);
+        cUp.r = d.rUp;
+        cLo.a.copy(cUp.b);
+        cLo.b.set(...d.p3).applyMatrix4(leg.matrixWorld);
+        cLo.r = d.rLo;
+      } else {
+        const px = d.sx * (d.isFront ? 0.19 : 0.18);
+        const pz = d.isFront ? 0.82 : -1.02;
+        cUp.a.set(px + d.p0[0], -0.02 + d.p0[1], pz + d.p0[2]).applyQuaternion(this.root.quaternion).add(this.root.position);
+        cUp.b.set(px + d.p1[0], -0.02 + d.p1[1], pz + d.p1[2]).applyQuaternion(this.root.quaternion).add(this.root.position);
+        cUp.r = d.rUp;
+        cLo.a.copy(cUp.b);
+        cLo.b.set(px + d.p3[0], -0.02 + d.p3[1], pz + d.p3[2]).applyQuaternion(this.root.quaternion).add(this.root.position);
+        cLo.r = d.rLo;
+      }
+    }
   }
 
   /** Step living prey struggle bursts, coupled physical roll/rocking & ribcage compression! */
@@ -323,8 +367,16 @@ export class DyrosauridPrey {
     for (let i = 0; i < this.legs.length; i++) {
       const leg = this.legs[i];
       const phase = t * 9.5 + i * 1.6;
-      leg.rotation.y = Math.sin(phase) * 0.24 * st;
-      leg.rotation.z = Math.cos(phase) * 0.14 * st;
+      // Constriction brace pose: forelegs reach forward-outward ahead of Coil 1; hindlegs brace aft-outward behind Coil 3!
+      let baseYaw = 0;
+      if (leg.name === 'LegFL') baseYaw = -0.44;
+      else if (leg.name === 'LegFR') baseYaw = 0.44;
+      else if (leg.name === 'LegBL') baseYaw = 0.78;
+      else if (leg.name === 'LegBR') baseYaw = -0.78;
+      // Struggle clawing stays safely biased away from the thoracic coils
+      const claw = Math.sin(phase) * 0.14 * st;
+      leg.rotation.y = baseYaw + claw;
+      leg.rotation.z = Math.cos(phase) * 0.12 * st;
     }
 
     this.syncCapsules();
