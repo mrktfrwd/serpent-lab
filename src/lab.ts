@@ -690,6 +690,15 @@ const labApi = {
   setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
   stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },
   stepOne(dt = 1 / 60) { stepSim(dt, false); drawFrame(dt); return this.state(); },
+  /** Advance the sim without rendering (for long behaviour probes). */
+  simOnly(sec: number) { const n = Math.max(1, Math.round(sec * 60)); for (let i = 0; i < n; i++) stepSim(1 / 60, false); return this.state(); },
+  /** Spine joints with local water & ground height (probe / invariant use). */
+  spine() {
+    return serpent.pos.map((p, i) => [
+      +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +serpent.rad[i].toFixed(3),
+      +riverHeight(p.x, p.z).toFixed(3), +gorge.heightAt(p.x, p.z).toFixed(3),
+    ]);
+  },
   play(sec: number) {
     const n = Math.max(1, Math.round(sec * 60));
     for (let i = 0; i < n; i++) { stepSim(1 / 60, false); if (i === n - 1 || (i % 6) === 0) drawFrame(1 / 60); }
@@ -729,3 +738,4 @@ const labApi = {
   },
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
+if (TEST) (window as unknown as { __serpent: unknown }).__serpent = serpent;

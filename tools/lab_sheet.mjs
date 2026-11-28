@@ -22,7 +22,7 @@ const M5_SHOTS = [
   { label: '08 · Hunt 2/4: Ballistic Strike + Velocity Spray/Mud', scenario: 'ambush_hunt', cam: { target: [-5.5, 0.72, 4.4], yaw: 0.20, pitch: 0.20, dist: 4.5, fov: 45 }, play: 3.45 },
   { label: '09 · Hunt 3/4: Progressive Helical Whip-Wrap & Recoil', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.72, 4.3], yaw: 0.16, pitch: 0.20, dist: 3.9, fov: 44 }, play: 6.4 },
   { label: '10 · Hunt 4/4: Coupled Squeeze + Mud Transfer Coat', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.70, 4.3], yaw: 0.14, pitch: 0.18, dist: 3.5, fov: 42 }, play: 9.6 },
-  { label: '11 · Root Slalom: Torque Slither + Sculpted Mud Furrow', scenario: 'root_slalom', cam: { target: [-3.4, 0.3, 5.2], yaw: 0.42, pitch: 0.32, dist: 8.0, fov: 48 }, play: 3.8 },
+  { label: '11 · Root Slalom: Follow-the-Leader Land Slither + Mud Furrow', scenario: 'root_slalom', cam: { target: [-6.0, 0.45, 5.6], yaw: 1.75, pitch: 0.30, dist: 8.0, fov: 46 }, play: 3.8 },
   { label: '12 · F1 Understory: Fungi Log, Botanical Ferns & River', scenario: 'bough_coil', preset: 'F1_understory', play: 0.4 },
 ];
 

@@ -15,8 +15,8 @@
  *   - Horizon-stabilized skull, subtle eye gaze tracking, triphasic reptilian breathing + animated BuccalWeb & SalivaStrands!
  */
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Line, LineBasicMaterial,
-  LineSegments, Matrix4, Mesh, Quaternion, Vector3,
+  BufferAttribute, BufferGeometry, CatmullRomCurve3, DoubleSide, DynamicDrawUsage, Group, Line, LineBasicMaterial,
+  LineSegments, Matrix4, Mesh, Quaternion, Ray, Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GorgeArena, SpineNode } from '../world/gorge';
@@ -28,6 +28,7 @@ import {
 import { WaterDrips } from './water_drips';
 import { MudTrails } from './mud_trail';
 import { SplashSystem } from './splashes';
+import { SlitherDriver } from './slither';
 import type { DyrosauridPrey } from './dyrosaurid';
 
 export type SerpentScenario =
@@ -109,6 +110,10 @@ const D1_SWIM_CTRL = [
   new Vector3(1.12, -0.28, 2.15),
   new Vector3(-0.05, -0.32, 1.88),
 ];
+/** Tail tip curling inside the submerged coil (keeps the D1 path at least as long as the body). */
+const D1_TAIL_CTRL = [
+  new Vector3(-0.55, -0.34, 2.30),
+];
 
 function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
@@ -186,6 +191,38 @@ function samplePolyline(nodes: SpineNode[], arcS: number, outP: Vector3, outT: V
   return nodes[nodes.length - 1].r;
 }
 
+/**
+ * Smooth arc-length path through control points (centripetal Catmull-Rom, evenly spaced samples).
+ * If the path is shorter than `minLen` it is extended along its end tangent, so a body sampled by
+ * arc length can never be squeezed onto a shorter curve (which is what made the tail buckle).
+ */
+function smoothArcPath(ctrl: Vector3[], minLen: number, samples = 320): { pts: Vector3[]; arcs: number[] } {
+  const pts = new CatmullRomCurve3(ctrl, false, 'centripetal').getSpacedPoints(samples);
+  extendArcPath(pts, minLen);
+  const arcs = [0];
+  for (let k = 1; k < pts.length; k++) arcs.push(arcs[k - 1] + pts[k].distanceTo(pts[k - 1]));
+  return { pts, arcs };
+}
+
+/** Extend a point list along its end tangent until its length reaches minLen (in place). */
+function extendArcPath(pts: Vector3[], minLen: number) {
+  let len = 0;
+  for (let k = 1; k < pts.length; k++) len += pts[k].distanceTo(pts[k - 1]);
+  if (len >= minLen || pts.length < 2) return;
+  const tan = pts[pts.length - 1].clone().sub(pts[pts.length - 2]).normalize();
+  const step = 0.05;
+  while (len < minLen) {
+    pts.push(pts[pts.length - 1].clone().addScaledVector(tan, step));
+    len += step;
+  }
+}
+
+function polylineLengthPts(pts: Vector3[]): number {
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) acc += pts[i].distanceTo(pts[i - 1]);
+  return acc;
+}
+
 function polylineLength(nodes: SpineNode[]): number {
   let acc = 0;
   for (let i = 0; i < nodes.length - 1; i++) acc += nodes[i].p.distanceTo(nodes[i + 1].p);
@@ -228,6 +265,8 @@ export class Titanoboa {
   private boughNeckArc: number[] = [];
   private macroCurve: Vector3[] = [];
   private macroArc: number[] = [];
+  private d1Curve: Vector3[] = [];
+  private d1Arc: number[] = [];
   private constrictLocal: Vector3[] = []; // stored in crocodile local space!
   private constrictArc: number[] = [];
   private constrictTailArc = 7.2;
@@ -267,6 +306,8 @@ export class Titanoboa {
   jawOverride = 0;
   lurePos = new Vector3(-2.5, 0.2, 5.2);
   lureManual = false;
+  private slither: SlitherDriver;
+  private swimBlend = new Float32Array(60);
   private headSpeedSmooth = 0;
   private tonguePhase = 0;
   private nextTongueT = 1.6;
@@ -304,6 +345,12 @@ export class Titanoboa {
     this.gorge = gorge;
     this.prey = prey;
     this.boughLen = polylineLength(gorge.cypressPath.bough);
+    // Keep-out circles for free roaming: cypress trunk base (buttresses) + the root knees by the bank
+    const trunkBase = gorge.cypressPath.trunk[3];
+    this.slither = new SlitherDriver(gorge, [
+      { x: trunkBase.p.x, z: trunkBase.p.z, r: trunkBase.r + 0.9 },
+      ...gorge.wakeObstructions.slice(0, 3).map((o) => ({ x: o.x, z: o.z, r: o.r + 0.25 })),
+    ]);
 
     const rawSeg: number[] = [];
     let rawSum = 0;
@@ -496,13 +543,48 @@ export class Titanoboa {
     const bough = this.gorge.cypressPath.bough;
     const cp = new Vector3(), ct = new Vector3(), n1 = new Vector3(), n2 = new Vector3();
 
-    // 1. Tree Climb curve: mossy bank -> vertical trunk spiral -> smooth bridge -> overhanging bough
+    // 1. Tree Climb curve: mossy bank -> trunk spiral -> bridge over the fork -> spiral out along the bough.
+    //    Each spiral point is shrink-wrapped onto the OUTERMOST real cypress surface (ray cast from outside toward
+    //    the axis), then the radius is dilated + smoothed so the path rides over buttress fins and moss instead of
+    //    being pushed sideways around them (pushing folded the path into 1-2.5 rad kinks -> stretch pops).
+    const ray = new Ray();
+    const radial = new Vector3();
+    const wrapChain = (chain: SpineNode[], sStart: number, sEnd: number, angStart: number, turns: number,
+      steps: number, upRef: Vector3, clear: number): Vector3[] => {
+      const axis: Vector3[] = [], dirs: Vector3[] = [], req: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const rB = samplePolyline(chain, sStart + u * (sEnd - sStart), cp, ct);
+        n1.copy(upRef).addScaledVector(ct, -upRef.dot(ct)).normalize();
+        n2.crossVectors(ct, n1).normalize();
+        const ang = angStart + u * turns * Math.PI * 2;
+        radial.copy(n1).multiplyScalar(Math.cos(ang)).addScaledVector(n2, Math.sin(ang));
+        // Cast from the axis outward and keep the OUTERMOST hit within a buttress-sized reach. (Casting inward
+        // from outside started inside the fallen log at some angles and bulged the spiral 3.6 m out over the river.)
+        const reach = rB * 1.35 + 0.25; // buttress fins only: a longer reach caught the root knees (spiral bulged ~2.5 m out)
+        ray.origin.copy(cp);
+        ray.direction.copy(radial);
+        let surf = rB;
+        const hits = this.gorge.bvh.raycast(ray, DoubleSide, 0, reach);
+        for (const h of hits) if (h.distance > surf) surf = h.distance;
+        req.push(Math.max(surf + clear, rB + 0.36));
+        axis.push(cp.clone());
+        dirs.push(radial.clone());
+      }
+      // Upper envelope (dilate +-4) then box-smooth: always >= required clearance, free of fin kinks
+      const env = req.map((_, i) => Math.max(...req.slice(Math.max(0, i - 4), i + 5)));
+      for (let pass = 0; pass < 4; pass++) {
+        const src = env.slice();
+        for (let i = 1; i < env.length - 1; i++) env[i] = Math.max(req[i], (src[i - 1] + src[i] + src[i + 1]) / 3);
+      }
+      return axis.map((a, i) => a.clone().addScaledVector(dirs[i], env[i]));
+    };
+
+    const trunkSpiral = wrapChain(trunk, 2.0, 4.2, -0.35, 0.82, 90, new Vector3(1, 0, 0), 0.32);
+    const boughSpiral = wrapChain(bough, 2.1, this.boughLen - 1.45, 0.05, 2.45, 160, _up, 0.31);
+
     const rawClimb: Vector3[] = [];
-    const rT0 = samplePolyline(trunk, 1.55, cp, ct);
-    n1.set(1, 0, 0).addScaledVector(ct, -ct.x).normalize();
-    n2.crossVectors(ct, n1).normalize();
-    const ang0 = -0.35;
-    const trunkEntry = cp.clone().addScaledVector(n1, Math.cos(ang0) * (rT0 + 0.38)).addScaledVector(n2, Math.sin(ang0) * (rT0 + 0.38));
+    const trunkEntry = trunkSpiral[0];
     const approachSteps = 44;
     for (let i = 0; i < approachSteps; i++) {
       const u = i / approachSteps;
@@ -513,52 +595,73 @@ export class Titanoboa {
       const lift = smoothstep(0.72, 1.0, u);
       rawClimb.push(new Vector3(gx, groundY * (1 - lift) + trunkEntry.y * lift, gz));
     }
-    const stepsTrunk = 60;
-    for (let i = 0; i <= stepsTrunk; i++) {
-      const u = i / stepsTrunk;
-      const s = 1.55 + u * 2.55;
-      const rBark = samplePolyline(trunk, s, cp, ct);
-      n1.set(1, 0, 0).addScaledVector(ct, -ct.x).normalize();
-      n2.crossVectors(ct, n1).normalize();
-      const ang = ang0 + u * Math.PI * 1.65;
-      const radOut = rBark + 0.36;
-      rawClimb.push(cp.clone().addScaledVector(n1, Math.cos(ang) * radOut).addScaledVector(n2, Math.sin(ang) * radOut));
-    }
-    const pTrunkEnd = rawClimb[rawClimb.length - 1];
-    const rBStart = samplePolyline(bough, 1.45, cp, ct);
-    n1.set(0, 1, 0).addScaledVector(ct, -ct.y).normalize();
-    n2.crossVectors(ct, n1).normalize();
-    const bStartAng = 0.25;
-    const pBoughStart = cp.clone().addScaledVector(n1, Math.cos(bStartAng) * (rBStart + 0.34)).addScaledVector(n2, Math.sin(bStartAng) * (rBStart + 0.34));
-    const bridgeMid = pTrunkEnd.clone().lerp(pBoughStart, 0.5).add(new Vector3(0.45, 0.52, 0.35));
-    for (let k = 1; k < 14; k++) {
-      const t = k / 14, omt = 1 - t;
+    rawClimb.push(...trunkSpiral);
+    // Bridge over the trunk/bough fork: cubic Bezier matching the spiral tangents at both ends (a quadratic
+    // left a 1.7 rad corner where it met the bough spiral), lifted clear of the junction.
+    const pTrunkEnd = trunkSpiral[trunkSpiral.length - 1];
+    const pBoughStart = boughSpiral[0];
+    const tanT = pTrunkEnd.clone().sub(trunkSpiral[trunkSpiral.length - 3]).normalize();
+    const tanB = boughSpiral[2].clone().sub(pBoughStart).normalize();
+    const span = pTrunkEnd.distanceTo(pBoughStart);
+    const c1 = pTrunkEnd.clone().addScaledVector(tanT, span * 0.45).add(new Vector3(0, 0.55, 0));
+    const c2 = pBoughStart.clone().addScaledVector(tanB, -span * 0.45).add(new Vector3(0, 0.45, 0));
+    for (let k = 1; k < 16; k++) {
+      const t = k / 16, mt = 1 - t;
+      const b0 = mt * mt * mt, b1 = 3 * mt * mt * t, b2 = 3 * mt * t * t, b3 = t * t * t;
       rawClimb.push(new Vector3(
-        omt * omt * pTrunkEnd.x + 2 * omt * t * bridgeMid.x + t * t * pBoughStart.x,
-        omt * omt * pTrunkEnd.y + 2 * omt * t * bridgeMid.y + t * t * pBoughStart.y,
-        omt * omt * pTrunkEnd.z + 2 * omt * t * bridgeMid.z + t * t * pBoughStart.z,
+        b0 * pTrunkEnd.x + b1 * c1.x + b2 * c2.x + b3 * pBoughStart.x,
+        b0 * pTrunkEnd.y + b1 * c1.y + b2 * c2.y + b3 * pBoughStart.y,
+        b0 * pTrunkEnd.z + b1 * c1.z + b2 * c2.z + b3 * pBoughStart.z,
       ));
     }
-    const stepsBough = 140;
-    for (let i = 0; i <= stepsBough; i++) {
-      const u = i / stepsBough;
-      const s = 1.45 + u * (this.boughLen - 2.9);
-      const rBark = samplePolyline(bough, s, cp, ct);
-      n1.set(0, 1, 0).addScaledVector(ct, -ct.y).normalize();
-      n2.crossVectors(ct, n1).normalize();
-      const ang = bStartAng + u * Math.PI * 2.0 * 2.65;
-      const radOut = rBark + 0.34;
-      rawClimb.push(cp.clone().addScaledVector(n1, Math.cos(ang) * radOut).addScaledVector(n2, Math.sin(ang) * radOut));
-    }
-    const tmpP = new Vector3();
+    rawClimb.push(...boughSpiral);
+    // Final pass: one smooth evenly spaced curve through every other point (removes seam corners)
+    const smooth = smoothArcPath(rawClimb.filter((_, k) => k % 2 === 0 || k === rawClimb.length - 1), 0, Math.round(polylineLengthPts(rawClimb) / 0.08));
+    rawClimb.length = 0;
+    rawClimb.push(...smooth.pts);
+    // Last: clear the analytic trunk/bough capsule chain exactly as resolveWorldAndCypress measures it (nearest
+    // segment, tapered radius + body radius + skin). The chain is smooth, so this keeps the path smooth.
+    const segP = new Vector3(), pushD = new Vector3();
     for (const pt of rawClimb) {
+      for (let iter = 0; iter < 3; iter++) {
+        for (const chain of [trunk, bough]) {
+          let best = 1e9, bestRb = 0;
+          const bestP = _f;
+          for (let k = 0; k < chain.length - 1; k++) {
+            const t = closestPointOnSegment(pt, chain[k].p, chain[k + 1].p, segP);
+            const rb = chain[k].r + (chain[k + 1].r - chain[k].r) * t + 0.34;
+            const margin = pt.distanceTo(segP) - rb;
+            if (margin < best) { best = margin; bestRb = rb; bestP.copy(segP); }
+          }
+          if (best < 0) {
+            pushD.subVectors(pt, bestP);
+            const d = pushD.length();
+            if (d > 1e-5) pt.copy(bestP).addScaledVector(pushD.divideScalar(d), bestRb);
+          }
+        }
+      }
+    }
+    // Clearance-preserving smoothing: relax each point toward its neighbours' midpoint only if the moved point
+    // still clears both the capsule chain and the real mesh (removes the trunk/bough seam corner).
+    const hit2 = { point: new Vector3(), distance: 0, faceIndex: 0 };
+    const clears = (q: Vector3): boolean => {
       for (const chain of [trunk, bough]) {
         for (let k = 0; k < chain.length - 1; k++) {
-          const t = closestPointOnSegment(pt, chain[k].p, chain[k + 1].p, tmpP);
-          const rb = chain[k].r + (chain[k + 1].r - chain[k].r) * t + 0.35;
-          const d = pt.distanceTo(tmpP);
-          if (d < rb && d > 1e-4) pt.copy(tmpP).addScaledVector(pt.clone().sub(tmpP).normalize(), rb);
+          const t = closestPointOnSegment(q, chain[k].p, chain[k + 1].p, segP);
+          if (q.distanceTo(segP) < chain[k].r + (chain[k + 1].r - chain[k].r) * t + 0.335) return false;
         }
+      }
+      if (q.y < 3.4) {
+        const r2 = this.gorge.bvh.closestPointToPoint(q, hit2, 0, 0.3);
+        if (r2 && r2.distance < 0.29) return false;
+      }
+      return true;
+    };
+    const cand = new Vector3();
+    for (let pass = 0; pass < 24; pass++) {
+      for (let k = 1; k < rawClimb.length - 1; k++) {
+        cand.addVectors(rawClimb[k - 1], rawClimb[k + 1]).multiplyScalar(0.5).lerp(rawClimb[k], 0.4);
+        if (clears(cand)) rawClimb[k].copy(cand);
       }
     }
     this.climbCurve = rawClimb;
@@ -630,12 +733,20 @@ export class Titanoboa {
         const rBark = samplePolyline(bough, s, cp, ct);
         n1.set(0, 1, 0).addScaledVector(ct, -ct.y).normalize();
         n2.crossVectors(ct, n1).normalize();
-        const theta = a * Math.PI * 2.0 * 2.1;
+        const theta = a * Math.PI * 2.0 * 2.35;
         const radOut = rBark + 0.29 - a * 0.06;
         this.macroCurve.push(cp.clone().addScaledVector(n1, Math.cos(theta) * radOut).addScaledVector(n2, Math.sin(theta) * radOut));
       }
     }
+    extendArcPath(this.macroCurve, TOTAL_LEN + 0.4);
     this.macroArc = computeArcs(this.macroCurve);
+
+    // 4b. D1 river emergence path: head over the boulder -> neck arch -> mid-river S -> submerged coil.
+    //     Sampled by true arc length and at least as long as the body (the old per-index mapping squeezed
+    //     ~10.3 m of body onto a 7.4 m path, which is what bunched the coil up in the river).
+    const d1 = smoothArcPath([new Vector3(2.75, 0.78, 1.48), ...D1_NECK_CTRL, ...D1_SWIM_CTRL, ...D1_TAIL_CTRL], TOTAL_LEN + 0.4);
+    this.d1Curve = d1.pts;
+    this.d1Arc = d1.arcs;
 
     // 5. E1 Tight Ellipsoidal Multi-Loop Dyrosaurid Constriction Curve (in CROCODILE LOCAL SPACE!)
     //    Fits strictly between forelegs (z=+0.82) & hindlegs (z=-1.02) with tangent-continuous mud tail exit
@@ -730,6 +841,7 @@ export class Titanoboa {
   setLure(p: Vector3) {
     this.lurePos.copy(p);
     this.lureManual = true;
+    this.slither.setManualLure(p);
   }
 
   setScenario(sc: SerpentScenario) {
@@ -749,7 +861,6 @@ export class Titanoboa {
     this.trails.clear();
     this.splashes.clear();
 
-    const ct = new Vector3();
 
     if (sc === 'bough_coil') {
       const neckJoint = 14;
@@ -788,16 +899,8 @@ export class Titanoboa {
       // Exact D1.jpg hero wildlife composition: head poised over front-left face of the right-bank mossy basalt
       // boulder facing hero 3/4 toward camera with sparkling chin drips, muscular arch sweeping up over the wet
       // boulder crest, mid-body gliding across glossy current, and distal coil glowing beneath clear amber water!
-      const pathPts = [
-        new Vector3(2.75, 0.78, 1.48), // Head poised over boulder front edge, facing camera-left (+Z/-X)
-        ...D1_NECK_CTRL,
-        ...D1_SWIM_CTRL,
-      ];
-      const nodes: SpineNode[] = pathPts.map((p) => ({ p, r: 0.2 }));
-      const totalP = polylineLength(nodes);
       for (let i = 0; i < N; i++) {
-        const s = (this.arcM[i] / TOTAL_LEN) * totalP;
-        samplePolyline(nodes, s, this.pos[i], ct);
+        this.sampleArcCurve(this.d1Curve, this.d1Arc, this.arcM[i], this.pos[i]);
         this.wet[i] = 0.98;
         this.mud[i] = 0.0;
       }
@@ -855,23 +958,20 @@ export class Titanoboa {
       }
       this.enforceLength(true, 0);
     } else if (sc === 'root_slalom') {
-      const startX = -5.6, startZ = 4.6;
+      this.slither.spawnPose(this.arcM, this.rad, this.pos);
       for (let i = 0; i < N; i++) {
-        const s = this.arcM[i];
-        const x = startX - s * 0.36 + Math.sin(s * 0.95) * 0.85;
-        const z = startZ + s * 0.78 + Math.cos(s * 0.95) * 0.42;
-        const y = this.gorge.heightAt(x, z) + this.rad[i];
-        this.pos[i].set(x, y, z);
         this.wet[i] = 0.58;
         this.mud[i] = 0.32;
       }
-      this.lurePos.set(3.2, this.gorge.heightAt(3.2, 5.2) + 0.1, 5.2);
       for (let it = 0; it < 14; it++) {
         this.enforceLength(it % 2 === 0, 0);
         this.resolveWorldAndCypress(false);
         this.resolveSelfCollision();
       }
       this.enforceLength(true, 0);
+      this.slither.reset(this.pos, this.arcM);
+      this.lurePos.copy(this.slither.lure);
+      this.swimBlend.fill(0);
     } else if (sc === 'macro_anatomy') {
       for (let i = 0; i < N; i++) {
         this.sampleArcCurve(this.macroCurve, this.macroArc, this.arcM[i], this.pos[i]);
@@ -1177,11 +1277,13 @@ export class Titanoboa {
       const wave = Math.sin(phase - i * 0.24);
       const isAnchoring = wave > 0.20;
       this.anchor[i] = isAnchoring ? 1.0 : 0.0;
-      const accordionShift = Math.cos(phase - i * 0.24) * 0.16 * (i > 4 ? 1 : 0);
-      const a = Math.max(0, this.climbHeadProgress - this.arcM[i] + accordionShift);
+      // No arc shift along the path: per-joint arc offsets asked segments to stretch ~19% (seen as 1.2x stretch).
+      // The gait reads from the pulsed head speed plus grip (anchor) / release travelling down the body.
+      const a = Math.max(0, this.climbHeadProgress - this.arcM[i]);
       this.sampleClimbCurve(a, target);
-      const followK = isAnchoring ? 17.0 : 8.5;
-      this.pos[i].lerp(target, clamp(followK * dt, 0, 0.28));
+      // One follow gain for every joint: different gains for gripping vs released joints made them lag by
+      // different amounts, and every grip/release boundary became a stretch. Grip only changes friction/weight.
+      this.pos[i].lerp(target, clamp(22.0 * dt, 0, 0.3));
     }
   }
 
@@ -1194,36 +1296,37 @@ export class Titanoboa {
 
   /** D1 River Swim & Mossy Boulder Haul-Out (exact D1.jpg hero composition facing 3/4 toward camera!). */
   private driveRiverEmergence(dt: number, t: number, riverYAt: (x: number, z: number) => number) {
-    // Keep head poised gracefully over front-left boulder face dripping into the clear glassy current!
-    const headTarget = _e.set(
-      2.72 + Math.sin(t * 0.55) * 0.12,
-      0.78 + Math.sin(t * 0.85) * 0.05,
-      1.52 + Math.cos(t * 0.48) * 0.10,
-    );
-    this.pos[0].lerp(headTarget, clamp(5.5 * dt, 0, 0.22));
-    // Keep neck anchored cleanly behind head over the boulder shoulder so head always faces hero 3/4 toward camera!
-    for (let i = 1; i < 15; i++) {
-      const u = (i - 1) / 13;
-      const seg = Math.min(2, Math.floor(u * 3));
-      const f = u * 3 - seg;
-      const g = _c.lerpVectors(D1_NECK_CTRL[seg], D1_NECK_CTRL[seg + 1], f);
-      g.y += Math.sin(t * 0.7 - u * 2.2) * 0.03;
-      this.pos[i].lerp(g, clamp((6.8 - u * 2.2) * dt, 0, 0.22));
-    }
-
-    // Emergent glossy mid-river S-arch gliding into a ghostly submerged foreground coil (D1.jpg!)
-    for (let i = 15; i < N; i++) {
-      const u = (i - 15) / (N - 16);
-      const idxF = u * (D1_SWIM_CTRL.length - 1);
-      const s0 = Math.min(D1_SWIM_CTRL.length - 2, Math.floor(idxF));
-      const f = idxF - s0;
-      const g = _c.lerpVectors(D1_SWIM_CTRL[s0], D1_SWIM_CTRL[s0 + 1], f);
-      const wy = riverYAt(g.x, g.z);
-      const wave = Math.sin(t * 2.1 - i * 0.24) * (0.14 + u * 0.18);
-      g.x += wave;
-      g.z += Math.cos(t * 1.7 - i * 0.22) * 0.10;
-      g.y = g.y < 0 ? (wy + g.y) : Math.max(wy + 0.04, g.y);
-      this.pos[i].lerp(g, clamp(3.6 * dt, 0, 0.14));
+    // Every joint follows the D1 path by its own arc length, so the body can never be squeezed shorter
+    // than it is. Life comes from a slow station-holding creep along the path, a gentle head sway and a
+    // small backward-travelling swim wave (grows toward the tail) on the submerged body.
+    const target = _e;
+    const creep = Math.sin(t * 0.31) * 0.10;
+    for (let i = 0; i < N; i++) {
+      const a = Math.max(0, this.arcM[i] + creep * smoothstep(0, 4, i));
+      this.sampleArcCurve(this.d1Curve, this.d1Arc, a, target);
+      if (i < 6) {
+        const w = 1 - i / 6;
+        target.x += Math.sin(t * 0.55) * 0.10 * w;
+        target.y += Math.sin(t * 0.85) * 0.04 * w;
+        target.z += Math.cos(t * 0.48) * 0.08 * w;
+      }
+      const wy = riverYAt(target.x, target.z);
+      if (target.y < wy + 0.05 && i >= 12) {
+        // Horizontal normal to the path for the lateral swim wave
+        this.sampleArcCurve(this.d1Curve, this.d1Arc, a + 0.12, _d);
+        _d.sub(target); _d.y = 0;
+        const l = _d.length();
+        if (l > 1e-4) {
+          const u = (i - 12) / (N - 13);
+          const amp = (0.03 + 0.09 * u) * smoothstep(12, 18, i);
+          const wave = Math.sin(t * 1.7 - this.arcM[i] * 1.6) * amp;
+          target.x += (-_d.z / l) * wave;
+          target.z += (_d.x / l) * wave;
+        }
+        // Submerged body rides with the surface ripple instead of a fixed height
+        target.y += wy;
+      }
+      this.pos[i].lerp(target, clamp((i < 15 ? 6.0 : 4.0) * dt, 0, 0.2));
     }
   }
 
@@ -1365,59 +1468,20 @@ export class Titanoboa {
    * so pushing laterally against anisotropic scale friction (MU_PERP=0.93 vs MU_PAR=0.07) genuinely drives
    * forward slither locomotion and threads trailing coils smoothly along the carved mud track!
    */
-  private driveRootSlalom(dt: number, t: number, riverYAt: (x: number, z: number) => number) {
-    if (!this.lureManual) {
-      const a = t * 0.24;
-      const lx = Math.sin(a) * 5.2;
-      const lz = 4.6 + Math.cos(a * 1.3) * 3.4;
-      this.lurePos.set(lx, Math.max(riverYAt(lx, lz), this.gorge.heightAt(lx, lz)) + 0.15, lz);
-    }
-
-    const toLure = _a.subVectors(this.lurePos, this.pos[0]);
-    const dist = toLure.length();
-    if (dist > 0.45) {
-      toLure.divideScalar(dist);
-      const headRight = _b.crossVectors(_up, toLure).normalize();
-      const headSwing = Math.sin(t * 3.6) * 0.42;
-      const headSpeed = clamp(dist * 0.72, 0.45, 1.55);
-      this.pos[0].addScaledVector(toLure, headSpeed * dt);
-      this.pos[0].addScaledVector(headRight, headSwing * dt);
-      const aheadY = this.gorge.heightAt(this.pos[0].x + toLure.x * 0.6, this.pos[0].z + toLure.z * 0.6);
-      if (aheadY > this.pos[0].y - 0.1) this.pos[0].y += (aheadY + this.rad[0] + 0.12 - this.pos[0].y) * clamp(8 * dt, 0, 0.35);
-    }
-
-    // Internal muscular curvature torque wave (XPBD target bend angle per joint -> genuine push-off propulsion!)
-    const omega = 4.0;
-    const kWave = 0.42;
-    const moveScale = dist > 0.6 ? 1.0 : 0.22;
-    for (let i = 2; i < N - 2; i++) {
-      const u = i / N;
-      const amp = (0.24 + 0.44 * Math.sin(u * Math.PI)) * moveScale;
-      const targetAngle = Math.sin(t * omega - i * kWave) * amp;
-
-      // Measure current signed yaw bend between incoming & outgoing horizontal segments
-      _b.subVectors(this.pos[i], this.pos[i - 1]); _b.y = 0;
-      _c.subVectors(this.pos[i + 1], this.pos[i]); _c.y = 0;
-      const l1 = _b.length(), l2 = _c.length();
-      if (l1 > 1e-4 && l2 > 1e-4) {
-        _b.divideScalar(l1); _c.divideScalar(l2);
-        const curAngle = Math.atan2(_b.x * _c.z - _b.z * _c.x, _b.x * _c.x + _b.z * _c.z);
-        const err = clamp(targetAngle - curAngle, -0.55, 0.55);
-        // Apply zero-net-force internal muscle couple across triplet (i-1, i, i+1) perpendicular to local spine!
-        const lat = _d.set(-this.fwd[i].z, 0, this.fwd[i].x);
-        if (lat.lengthSq() > 1e-4) {
-          lat.normalize();
-          const impulse = err * 2.8 * dt * dt;
-          this.pos[i].addScaledVector(lat, impulse * 2.0);
-          this.pos[i - 1].addScaledVector(lat, -impulse);
-          this.pos[i + 1].addScaledVector(lat, -impulse);
-          // Physical normal-force reaction thrust strictly proportional to real anisotropic lateral resistance!
-          const grip = this.contact[i] > 0.2 ? 1.0 : (this.pos[i].y < riverYAt(this.pos[i].x, this.pos[i].z) + 0.1 ? 0.68 : 0.0);
-          if (grip > 0) {
-            this.pos[i].addScaledVector(this.fwd[i], Math.abs(err) * grip * 1.55 * dt * dt);
-          }
-        }
-      }
+  private driveRootSlalom(dt: number, _t: number, riverYAt: (x: number, z: number) => number) {
+    const sl = this.slither;
+    sl.update(dt, riverYAt, this.rad[0]);
+    this.lurePos.copy(sl.lure);
+    const target = _e;
+    for (let i = 0; i < N; i++) {
+      const p = this.pos[i];
+      const sw = sl.swimAt(p.x, p.z, riverYAt(p.x, p.z));
+      this.swimBlend[i] += (sw - this.swimBlend[i]) * Math.min(1, dt * 3);
+      const u = this.arcM[i] / TOTAL_LEN;
+      sl.jointTarget(i, this.arcM[i], this.rad[i], u, this.swimBlend[i], riverYAt, target);
+      // Land: the trail is the path (scale friction holds the body on it); water: softer, buoyant follow
+      const k = i === 0 ? 20 : 15 - 6 * this.swimBlend[i];
+      p.lerp(target, clamp(k * dt, 0, 0.3));
     }
   }
 
@@ -1488,6 +1552,19 @@ export class Titanoboa {
         p1.z += (mz - p1.z) * relax;
       }
     }
+  }
+
+  /** Outward unit normal of a collider triangle (BVH face index). */
+  private bvhFaceNormal(face: number, out: Vector3): Vector3 {
+    const g = this.gorge.bvh.geometry;
+    const idx = g.index!, pos = g.getAttribute('position');
+    const a = idx.getX(face * 3), b = idx.getX(face * 3 + 1), c = idx.getX(face * 3 + 2);
+    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a);
+    const e1x = pos.getX(b) - ax, e1y = pos.getY(b) - ay, e1z = pos.getZ(b) - az;
+    const e2x = pos.getX(c) - ax, e2y = pos.getY(c) - ay, e2z = pos.getZ(c) - az;
+    out.set(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+    const l = out.length();
+    return l > 1e-12 ? out.divideScalar(l) : out.set(0, 1, 0);
   }
 
   private recordSquish(i: number, nx: number, ny: number, nz: number, amt: number) {
@@ -1594,20 +1671,27 @@ export class Titanoboa {
         }
       }
 
-      if ((!isArboreal || p.y < 2.2) && !(preyActive && i >= 3 && i <= 34)) {
+      // Arboreal: trunk/bough are solved analytically against the wrapped path; real-mesh push only near the ground
+      // (pushing off buttress fins / root knees higher up fought the climb path -> stretch pops).
+      if ((!isArboreal || p.y < gy + r + 0.45) && !(preyActive && i >= 3 && i <= 34)) {
         const res = this.gorge.bvh.closestPointToPoint(p, _hit, 0, r + 0.08);
         if (res && res.distance < r * 0.96) {
+          // Use the triangle's outward normal to tell outside from inside. Pushing along (p - closest) when the
+          // joint is already inside the mesh drove it deeper / flipped it through (1.7x stretch pops on roots).
+          const n = this.bvhFaceNormal(res.faceIndex, _f);
           _d.subVectors(p, res.point);
+          const signed = _d.dot(n);
           const dist = _d.length();
-          if (dist > 1e-5) {
-            _d.divideScalar(dist);
-            if (_d.y > -0.35 || p.y > gy + r + 0.25) {
-              const push = r * 0.96 - dist;
-              p.addScaledVector(_d, push);
-              this.contact[i] = 1;
-              this.contactN[i].copy(_d);
-              if (recordSquishPass) this.recordSquish(i, _d.x, _d.y, _d.z, 0.68);
-            }
+          let pushDir: Vector3 | null = null, push = 0;
+          if (signed < 0) { pushDir = n; push = dist + r * 0.96; }            // inside: out along the face normal
+          else if (dist > 1e-5) { pushDir = _d.divideScalar(dist); push = r * 0.96 - dist; }
+          else { pushDir = n; push = r * 0.96; }
+          if (pushDir.y > -0.35 || p.y > gy + r + 0.25) {
+            if (push > 0.06 && signed < 0) push = Math.min(push, 0.06 + (push - 0.06) * 0.5); // soften deep recoveries
+            p.addScaledVector(pushDir, push);
+            this.contact[i] = 1;
+            this.contactN[i].copy(pushDir);
+            if (recordSquishPass) this.recordSquish(i, pushDir.x, pushDir.y, pushDir.z, 0.68);
           }
         }
       }

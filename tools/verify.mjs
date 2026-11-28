@@ -73,6 +73,45 @@ check('serpent/tree_climb & root_slalom real locomotion', scStats.tree_climb.mov
   treeClimbMove: scStats.tree_climb.move, rootSlalomMove: scStats.root_slalom.move,
 });
 
+// Long-run behaviour: the short runs above missed a broken climb curve (9.7 m jump), body bunching in the river
+// and tail fold-ups that only show after several seconds. Sample each locomotion scenario for 20 s.
+const LONG = [
+  { id: 'root_slalom', sec: 40, chord: 0.6, turn: 1.15 },
+  { id: 'river_emergence', sec: 20, chord: 0.5, turn: 1.0 },
+  { id: 'tree_climb', sec: 24, chord: 0.5, turn: 1.0 },
+  { id: 'bough_coil', sec: 12, chord: 0.45, turn: 1.0 },
+  { id: 'macro_anatomy', sec: 12, chord: 0.5, turn: 1.0 },
+];
+for (const L of LONG) {
+  const r = await page.evaluate((cfg) => {
+    const lab = window.__lab;
+    lab.scenario(cfg.id, true);
+    let seg = 1, self = 0, bark = 0, minChord = 9, maxTurn = 0, finite = true;
+    for (let t = 0; t < cfg.sec; t += 0.5) {
+      const st = lab.simOnly(0.5);
+      seg = Math.max(seg, st.maxSegRatio); self = Math.max(self, st.maxSelfPen); bark = Math.max(bark, st.maxBarkPen);
+      const sp = lab.spine();
+      const n = sp.length;
+      for (let i = 0; i < n; i++) if (!sp[i].every(Number.isFinite)) finite = false;
+      // sharpest joint bend (tail tip joints excluded: 5 cm radius, sub-pixel)
+      for (let i = 1; i < n - 4; i++) {
+        const a = [0, 1, 2].map((k) => sp[i][k] - sp[i - 1][k]), b = [0, 1, 2].map((k) => sp[i + 1][k] - sp[i][k]);
+        const c = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b));
+        maxTurn = Math.max(maxTurn, Math.acos(Math.max(-1, Math.min(1, c))));
+      }
+      // bunching: chord / arc over 8-joint windows
+      for (let i = 0; i + 8 < n; i++) {
+        let arc = 0;
+        for (let k = i; k < i + 8; k++) arc += Math.hypot(sp[k + 1][0] - sp[k][0], sp[k + 1][1] - sp[k][1], sp[k + 1][2] - sp[k][2]);
+        minChord = Math.min(minChord, Math.hypot(sp[i + 8][0] - sp[i][0], sp[i + 8][1] - sp[i][1], sp[i + 8][2] - sp[i][2]) / arc);
+      }
+    }
+    return { seg: +seg.toFixed(4), self: +self.toFixed(4), bark: +bark.toFixed(4), minChord: +minChord.toFixed(3), maxTurn: +maxTurn.toFixed(3), finite };
+  }, L);
+  check(`serpent/${L.id} ${L.sec} s long run: inextensible, no bunching or kinks`,
+    r.finite && r.seg <= 1.04 && r.self < 0.04 && r.bark < 0.04 && r.minChord >= L.chord && r.maxTurn <= L.turn, r);
+}
+
 const gapeState = await page.evaluate(() => {
   const L = window.__lab;
   L.scenario('macro_anatomy', true);

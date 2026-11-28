@@ -4,3 +4,4 @@ _backups/
 *.log
 .DS_Store
 artifacts/*.mp4
+artifacts/probe/
