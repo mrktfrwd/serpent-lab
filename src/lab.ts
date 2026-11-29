@@ -452,6 +452,7 @@ function drawFrame(dt: number) {
   WATER.uWakeBox.value.copy(wake.box);
   WATER.uSunAmt.value = sunBreak;
   WORLD.uTime.value = simTime;
+  if (walker.active) WORLD.uWalker.value.set(walker.feet.x, walker.feet.y, walker.feet.z, 1); else WORLD.uWalker.value.w = 0;
   WORLD.uSunAmt.value = sunBreak;
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;

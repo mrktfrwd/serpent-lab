@@ -10,7 +10,7 @@ import {
   InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, Ray, ShaderMaterial, Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import {
   boulderMaterial, cypressBarkMaterial, fallenLogMaterial, floraMaterial, fungiMaterial, gorgeTerrainMaterial, WORLD,
@@ -300,9 +300,11 @@ function makeSunMotes(): Points {
 
 function makeConiferCanopyGeo(): BufferGeometry {
   const parts: BufferGeometry[] = [];
+  // crown starts ~5.5 m up the trunk: cloud-forest conifers self-prune their lower boughs (and at walk scale a 7 m card
+  // at head height read as a flat green slab)
   for (let tier = 0; tier < 8; tier++) {
     const u = tier / 7;
-    const y = 3.0 + u * 13.5;
+    const y = 6.3 + u * 10.8;
     const rad = (5.0 - u * 2.5) * (0.9 + (tier % 2) * 0.16);
     for (let k = 0; k < 3; k++) {
       const az = k * 2.09 + tier * 0.72;
@@ -447,13 +449,16 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   const boulderGeos: BufferGeometry[] = [];
   for (let i = 0; i < boulderSpecs.length; i++) {
     const [bx, bz, rx, ry, rz] = boulderSpecs[i];
-    const g = new IcosahedronGeometry(1, 3);
+    // welded (smooth normals) and one level finer: the non-indexed icosahedron shaded every triangle flat, which read
+    // as low-poly CG at walk scale; river basalt is water-rounded (board D1 / F1) with soft fracture ridges
+    const g = mergeVertices(new IcosahedronGeometry(1, 4).deleteAttribute('normal').deleteAttribute('uv'), 1e-4);
     const pa = g.getAttribute('position');
     for (let vi = 0; vi < pa.count; vi++) {
       const vx = pa.getX(vi), vy = pa.getY(vi), vz = pa.getZ(vi);
       const r1 = 1.0 - Math.abs(Math.sin(vx * 2.6 + i * 1.9 + vz * 1.4));
       const r2 = 1.0 - Math.abs(Math.cos(vz * 3.4 - i * 1.3 + vy * 2.1));
-      const ridge = 0.78 + 0.20 * (r1 * 0.6 + r2 * 0.4) + 0.08 * Math.sin(vx * 5.8 - vz * 4.9 + i);
+      const ridge = 0.80 + 0.17 * (r1 * 0.6 + r2 * 0.4) + 0.06 * Math.sin(vx * 5.8 - vz * 4.9 + i)
+        + 0.018 * Math.sin(vx * 13.1 + vy * 11.7 + i * 3.1) * Math.cos(vz * 12.3 - vy * 9.4);
       const flatTop = vy > 0.48 ? 0.48 + (vy - 0.48) * 0.52 : (vy < 0 ? vy * 0.55 : vy);
       pa.setXYZ(vi, vx * rx * ridge, flatTop * ry * ridge, vz * rz * ridge);
     }
@@ -558,6 +563,28 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const s = 0.65 + hash2(i, 109.7) * 0.85;
     sc.set(s, 1, s);
     leafMats.push(new Matrix4().compose(p, q, sc));
+  }
+  // Walk mode: the whole forest floor carries litter (patchy drifts, lying on the slope), not just the E1 clearing
+  {
+    const up = new Vector3(0, 1, 0), nrm = new Vector3(), qa = new Quaternion(), qb = new Quaternion();
+    for (let i = 0; i < 26000 && leafMats.length < 14500; i++) {
+      const lx = -26 + hash2(i, 211.3) * 52, lz = -32 + hash2(i, 213.9) * 54;
+      // drifts: litter collects in patches (low-frequency mask), thin elsewhere
+      const patch = 0.5 + 0.5 * Math.sin(lx * 0.43 + Math.cos(lz * 0.31) * 2.1) * Math.cos(lz * 0.37 - lx * 0.12);
+      if (hash2(i, 215.1) > 0.25 + 0.75 * patch) continue;
+      const ly = gorgeHeightAt(lx, lz);
+      if (ly < 0.12) continue;                                   // not in the river / wet margin
+      if (Math.hypot(lx + 5.7, lz - 4.3) < 5.2) continue;        // the E1 clearing has its own
+      const e = 0.2;
+      nrm.set(gorgeHeightAt(lx - e, lz) - gorgeHeightAt(lx + e, lz), 2 * e, gorgeHeightAt(lx, lz - e) - gorgeHeightAt(lx, lz + e)).normalize();
+      qa.setFromUnitVectors(up, nrm);
+      qb.setFromAxisAngle(up, hash2(i, 217.7) * Math.PI * 2);
+      q.copy(qa).multiply(qb);
+      p.set(lx, ly + 0.012, lz);
+      const sz = 0.7 + hash2(i, 219.3) * 1.1;
+      sc.set(sz, 1, sz);
+      leafMats.push(new Matrix4().compose(p, q, sc));
+    }
   }
   const leafMesh = new InstancedMesh(leafGeo, leafMat, leafMats.length);
   leafMats.forEach((m, i) => leafMesh.setMatrixAt(i, m));

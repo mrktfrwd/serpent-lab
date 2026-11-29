@@ -5,7 +5,7 @@
  *   - Glossy sky-reflecting standing puddles in the E1 wet-mud constriction clearing
  *   - Botanical pinnate fern texture atlas + normal map & wispy hanging moss garlands
  */
-import {
+import { Vector4,
   ClampToEdgeWrapping, Color, DoubleSide, ImageBitmapLoader, LinearMipmapLinearFilter, MeshStandardMaterial, NoColorSpace,
   RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type IUniform,
 } from 'three';
@@ -75,6 +75,8 @@ export const WORLD = {
   uTime: { value: 0 } as IUniform<number>,
   uSunDir: { value: new Vector3(0.56, 0.44, -0.70).normalize() } as IUniform<Vector3>,
   uSunAmt: { value: 0.90 } as IUniform<number>,
+  /** walk mode: walker feet (xyz) + 1 when walking -> plants bend away from the body */
+  uWalker: { value: new Vector4(0, -100, 0, 0) } as IUniform<Vector4>,
 };
 
 /** Gently swaying rainforest canopy dappled-sunlight gobo shared by world & creature shaders! */
@@ -132,7 +134,7 @@ function inject(m: MeshStandardMaterial, body: string, key: string, vertExtra = 
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, WORLD, SCAN);
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;\nvarying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;`)
+      .replace('#include <common>', `#include <common>\nuniform float uTime; uniform vec4 uWalker;\nvarying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${vertExtra}`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         { vec4 wp = vec4(transformed, 1.0);
@@ -346,6 +348,7 @@ export function floraMaterial(
   cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'bromeliad' | 'litter' | 'horsetail' = 'solid',
 ): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: new Color(...tint), roughness: 0.68, metalness: 0.0, side: DoubleSide });
+  if (cutout === 'conifer') m.alphaToCoverage = true;
   const swayVert = (cutout === 'litter' || cutout === 'moss_cushion') ? '' : /* glsl */ `
     float hFlex = clamp(position.y * 0.55, 0.0, 1.6);
     float phase = position.x * 1.4 + position.z * 1.1;
@@ -354,6 +357,25 @@ export function floraMaterial(
     #endif
     transformed.x += sin(uTime * 1.25 + phase) * 0.044 * hFlex * hFlex;
     transformed.z += cos(uTime * 0.95 + phase * 1.3) * 0.028 * hFlex * hFlex;
+    // walk mode: stems and fronds part around the walker's body (pushed away horizontally, more toward the tips),
+    // instead of the camera passing through the cards
+    if (uWalker.w > 0.5) {
+      mat4 toW = modelMatrix;
+      #ifdef USE_INSTANCING
+      toW = modelMatrix * instanceMatrix;
+      #endif
+      vec3 io = (toW * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+      vec3 vw = (toW * vec4(transformed, 1.0)).xyz;
+      vec2 dxz = vw.xz - uWalker.xz;
+      float r = length(dxz);
+      float hk = clamp((vw.y - io.y) / 0.9, 0.0, 1.0);
+      float reach = (1.0 - smoothstep(0.30, 0.95, r)) * hk * step(vw.y, uWalker.y + 1.9);
+      if (reach > 0.001) {
+        vec2 pd = dxz / max(r, 1e-3) * 0.42 * reach;
+        vec3 push = vec3(pd.x, -0.10 * reach, pd.y);
+        transformed += inverse(mat3(toW)) * push;
+      }
+    }
   `;
 
   const cutCode = cutout === 'fern' ? /* glsl */ `
@@ -410,14 +432,35 @@ export function floraMaterial(
     float rnd = sw_h21(floor(vWPos.xz * 12.0));
     diffuseColor.rgb = mix(vec3(0.032, 0.022, 0.011), vec3(0.068, 0.044, 0.018), rnd) * (0.80 + 0.25 * vein);
   ` : cutout === 'conifer' ? /* glsl */ `
+    // Radiating branchlet sprays (walk mode looks up into these): 11 curling branchlets per card, herringbone side
+    // shoots, needle-fine ragged edges, gaps of sky between them. Coverage goes to alpha-to-coverage (MSAA-smoothed lace
+    // instead of hard noise blobs that read as camouflage patches from below).
     vec2 q = (vMUv - 0.5) * 2.0;
     float r = length(q);
-    if (r > 0.86) discard;
-    float ang = atan(q.y, q.x + 1e-5);
-    float needles = sw_fbm(vec2(ang * 6.5 + vWPos.x * 0.25, r * 6.5 + vWPos.z * 0.25));
-    float spray = smoothstep(0.82, 0.20, r + (needles - 0.5) * 0.55);
-    float holes = smoothstep(0.26, 0.56, sw_n2(vMUv * 18.0 + vWPos.xz * 0.85));
-    if (spray * holes < 0.34) discard;
+    if (r > 0.97) discard;
+    float seed = fract(sin(dot(floor(vWPos.xz * 0.35), vec2(12.9898, 78.233))) * 43758.5453);
+    float ang = atan(q.y, q.x + 1e-5) + r * (0.55 + 0.4 * seed) + seed * 6.2831;
+    float nb = 11.0;
+    float a = ang * nb / 6.2831;
+    float id = floor(a);
+    float fa = (fract(a) - 0.5) * 6.2831 / nb * max(r, 0.05);         // distance to the branchlet axis (uv units)
+    float rnd = fract(sin(id * 91.7 + seed * 37.0) * 4375.85);
+    float len = 0.62 + 0.33 * rnd;                                        // branchlets of different length
+    float w = mix(0.075, 0.018, clamp(r / len, 0.0, 1.0));
+    float needle = sw_n2(vec2(a * 30.0, r * 70.0) + vWPos.xz * 3.0);
+    float axis = smoothstep(w + 0.012, w - 0.006, abs(fa) - needle * 0.03);
+    float herring = abs(fract(r * 9.0 - abs(fa) * 14.0) - 0.5);           // side shoots angled out along the axis
+    float shoots = smoothstep(0.16, 0.05, herring) * smoothstep(w * 3.2, w * 1.2, abs(fa));
+    float cov = max(axis, shoots * 0.9) * smoothstep(len, len - 0.12, r) * smoothstep(0.02, 0.10, r);
+    cov *= 0.6 + 0.4 * needle;
+    if (cov < 0.06) discard;
+    diffuseColor.a = clamp(cov * 1.6, 0.0, 1.0);
+    // needle-scale shading inside the sprays (close up they painted as flat green): fine striations along each
+    // shoot, darker toward the branchlet core, paler new growth at the tips
+    float fine = sw_n2(vec2(a * 150.0 + r * 40.0, r * 210.0));
+    float core = smoothstep(w * 1.5, 0.0, abs(fa));
+    diffuseColor.rgb *= (0.55 + 0.6 * fine) * (1.0 - 0.35 * core);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.45, 1.05), smoothstep(len - 0.2, len, r) * 0.6);
   ` : '';
 
   const roughExpr = cutout === 'bromeliad'
@@ -443,5 +486,5 @@ export function floraMaterial(
     sw_specK = ${cutout === 'litter' ? '1.65' : cutout === 'fern' ? '0.52' : '0.28'};
     sw_diffK = 1.18;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, `sl-flora-v5-${cutout}-${tint.join('-')}`, swayVert);
+  `, `sl-flora-v6-${cutout}-${tint.join('-')}`, swayVert);
 }
