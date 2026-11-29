@@ -219,6 +219,9 @@ export class CrocBody {
     this.group.add(this.mesh, this.headAnchor);
   }
 
+  /** after restoreState (frame back-step): rebuild the skin from the restored spine / legs */
+  refreshAfterRestore() { this.skinDirty = true; }
+
   // ---------------------------------------------------------------- trail
   /** Lay the body straight: occiput at `neckPos`, facing `yaw` (rad, atan2(fx, fz)). */
   place(neckPos: Vector3, yaw: number) {

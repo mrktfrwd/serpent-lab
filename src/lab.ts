@@ -22,6 +22,7 @@ import { WaterWake } from './water/wake';
 import { Titanoboa, type SerpentScenario } from './sim/serpent';
 import { DyrosauridPrey } from './sim/dyrosaurid';
 import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
+import { restoreState, snapState } from './sim/state_snap';
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
@@ -182,7 +183,10 @@ let dofStrength = 0.48;
 let simTime = 0;
 let frameNum = 0;
 let perfMs = 0, perfAccum = 0, perfSamples = 0;
-const snapHistory: ReturnType<Titanoboa['captureSnapshot']>[] = [];
+/** one back-step entry: the serpent's own snapshot + generic dynamic state of everything else that moves */
+interface FrameSnap { serp: ReturnType<Titanoboa['captureSnapshot']>; hunt: Record<string, unknown>; prey: Record<string, unknown>; croc: Record<string, unknown> | null; phen: Record<string, unknown> | null; phenDir: Record<string, unknown> | null; simTime: number }
+const SKIP_CROC = ['group', 'mesh', 'geo', 'headAnchor', 'probes', 'posAttr', 'relief', 'world'];
+const snapHistory: FrameSnap[] = [];
 const MAX_HIST = 180;
 
 const orbit = { yaw: 0.10, pitch: 0.04, dist: 5.65, fov: 45, target: new Vector3(), pan: new Vector3() };
@@ -294,7 +298,16 @@ const riverHeight = (x: number, z: number) => river.heightAt(x, z, simTime, rive
 
 function stepSim(dt: number, recordSnap = true) {
   if (recordSnap) {
-    snapHistory.push(serpent.captureSnapshot());
+    const phenOn = serpent.scenario === 'phenacodus_run';
+    snapHistory.push({
+      serp: serpent.captureSnapshot(),
+      hunt: snapState(serpent, ['pos', 'prev', 'wet', 'mud', 'gorge', 'prey']),
+      prey: snapState(prey, ['body', 'root', 'skinHolder', 'headHolder', 'jaw', 'homePos']),
+      croc: prey.body ? snapState(prey.body, SKIP_CROC) : null,
+      phen: phenOn ? snapState(phen, ['group', 'skin', 'fur', 'world', 'events']) : null,
+      phenDir: phenOn ? snapState(phenDirector) : null,
+      simTime,
+    });
     if (snapHistory.length > MAX_HIST) snapHistory.shift();
   }
   simTime += dt;
@@ -316,8 +329,13 @@ function stepBackFrame() {
   paused = true;
   const snap = snapHistory.pop();
   if (snap) {
-    serpent.restoreSnapshot(snap);
-    simTime = snap.time;
+    restoreState(serpent, snap.hunt);
+    restoreState(prey, snap.prey);
+    if (snap.croc && prey.body) { restoreState(prey.body, snap.croc); prey.body.refreshAfterRestore(); }
+    if (snap.phen) { restoreState(phen, snap.phen); phen.refreshAfterRestore(); }
+    if (snap.phenDir) restoreState(phenDirector, snap.phenDir);
+    serpent.restoreSnapshot(snap.serp);
+    simTime = snap.simTime;
     frameNum = Math.max(0, frameNum - 1);
   }
   refreshUI();
@@ -671,6 +689,13 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 applyLighting('forest');
+// Warm-up: compile every scenario's programs (croc skin/head, Phenacodus coat + fur shells, splashes, their shadow
+// variants) and JIT its code paths once at load, so the first switch into a scenario no longer hitches (was 30-70 ms).
+for (const sc of ['prey_constriction', 'ambush_hunt', 'phenacodus_run', 'river_emergence'] as SerpentScenario[]) {
+  applyScenario(sc, true);
+  for (let i = 0; i < 3; i++) stepSim(1 / 60, false);
+  drawFrame(1 / 60);
+}
 applyScenario('bough_coil', true);
 
 let last = performance.now();
@@ -725,6 +750,11 @@ const labApi = {
   setWater(on: boolean) { waterOn = on; refreshUI(); drawFrame(1 / 60); },
   setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
   stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },
+  stepBack() { stepBackFrame(); drawFrame(1 / 60); return this.state(); },
+  stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
+  /** record-and-step (like the live loop): n frames with back-step history */
+  stepRec(n = 1) { for (let i = 0; i < n; i++) stepSim(1 / 60, true); drawFrame(1 / 60); return this.state(); },
+  histLen() { return snapHistory.length; },
   stepOne(dt = 1 / 60) { stepSim(dt, false); drawFrame(dt); return this.state(); },
   /** Advance the sim without rendering (for long behaviour probes). */
   simOnly(sec: number) { const n = Math.max(1, Math.round(sec * 60)); for (let i = 0; i < n; i++) stepSim(1 / 60, false); return this.state(); },

@@ -386,6 +386,7 @@ export class Phenacodus {
   place(p: Vector3, yaw: number) {
     this.root.set(p.x, 0, p.z);
     this.heading = yaw;
+    this.time = 0; this.airTime = 0; this.events.length = 0; // a run's gait phase no longer depends on what ran before
     this.speed = 0; this.targetSpeed = 0; this.yawRate = 0; this.maxTurn = null;
     this.goal = null; this.faceYaw = null;
     this.phase = 0; this.gw = { walk: 0, trot: 0, gallop: 0 };
@@ -395,7 +396,7 @@ export class Phenacodus {
     for (let i = 0; i < 4; i++) {
       const leg = this.legs[i];
       this.neutralFoot(i, leg.foot);
-      leg.planted = true; leg.swingT = 0; leg.wasStance = true; leg.plantedAt.copy(leg.foot);
+      leg.planted = true; leg.swingT = 0; leg.wasStance = true; leg.plantedAt.copy(leg.foot); leg.plantT = 0;
     }
     this.pitch = this.slopePitch();
     this.solveLegs(0);
@@ -441,6 +442,9 @@ export class Phenacodus {
     out.y = this.world.surfaceY(out.x, out.z);
     return out;
   }
+
+  /** after restoreState (frame back-step): rebuild the skin from the restored root / legs */
+  refreshAfterRestore() { this.frame(); this.writeSkin(); }
 
   // --------------------------------------------------------------------------- update
   update(dt: number) {

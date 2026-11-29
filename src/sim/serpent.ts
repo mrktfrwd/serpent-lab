@@ -286,6 +286,12 @@ export class Titanoboa {
   private coilI1 = 34;
   /** temporarily lets coil turns pass through each other while the hunt's loops cinch into order */
   private coilSlip = false;
+  cinchK = 6;
+  wrapEnd = 7.4;
+  coiledK = 80;
+  fastPasses = 12;
+  /** hunt wrap: per-joint unwrapped angle still to travel about the croc axis */
+  private wrapD = new Float32Array(N).fill(NaN);
   private constrictTailArc = 7.2;
   private ambushReadyPos: Vector3[] = [];
   private prey: DyrosauridPrey | null = null;
@@ -907,6 +913,7 @@ export class Titanoboa {
     this.huntWrapRecoil = 0;
     this.huntStrikeT = Infinity;
     this.coilSlip = false;
+    this.wrapD.fill(NaN);
     this.strikeFrom = [];
     this.strikePath = null;
     this.huntSqueezeTrig = false;
@@ -1017,6 +1024,8 @@ export class Titanoboa {
         this.resolveSelfCollision();
       }
       this.enforceLength(true, 0);
+      // hold the SOLVED pose (the raw ready points are not length-consistent: the stalk stretched segments 5 %)
+      for (let i = 0; i < N; i++) this.ambushReadyPos[i].copy(this.pos[i]);
     } else if (sc === 'root_slalom') {
       this.slither.spawnPose(this.arcM, this.rad, this.pos);
       for (let i = 0; i < N; i++) {
@@ -1219,16 +1228,27 @@ export class Titanoboa {
     }
     this.enforceLength(true, pinIdx);
     this.enforceLength(false, pinIdx);
-    if (this.strikeTimer > 0) {
-      for (let k = 0; k < 3; k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
+    // fast phases (strike lunge, hunt wrap / loop sorting) need extra length passes to stay inextensible
+    const fastPhase = this.strikeTimer > 0 || huntStage === 'wrap' || huntStage === 'stalk' || (huntStage === 'squeeze' && this.coilSlip);
+    if (fastPhase) {
+      for (let k = 0; k < this.fastPasses; k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
     }
     const { barkPen: maxBarkPen, preyPen: maxPreyPen, limbPen: maxLimbPen } = this.resolveWorldAndCypress(isArboreal, true);
     const maxSelfPen = this.resolveSelfCollision(true);
     this.enforceLength(true, pinIdx);
     this.enforceLength(false, pinIdx);
-    if (this.strikeTimer > 0) {
-      this.enforceLength(true, pinIdx);
-      this.enforceLength(false, pinIdx);
+    if (fastPhase) {
+      for (let k = 0; k < (huntStage ? 3 : 1); k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
+    }
+
+    // 3b. Hunt cinch: while loops are still sorting, a last pull toward the helix AFTER the projection (the drive alone
+    // reached an equilibrium against the pinned length solve: loops locked 0.4-1.3 m off their spots, a heap)
+    if (this.scenario === 'ambush_hunt' && this.coilSlip && huntStage === 'squeeze') {
+      for (let i = this.coilI0; i <= this.coilI1; i++) {
+        this.sampleConstrictWorld(this.arcM[i], _e);
+        this.moveAroundCroc(i, _e, clamp(this.cinchK * dt, 0, 0.2));
+      }
+      for (let k = 0; k < 2; k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
     }
 
     // 4. Exact physics invariant metrics
@@ -1475,11 +1495,11 @@ export class Titanoboa {
       return 'strike';
     }
 
-    if (ts < 7.4) {
+    if (ts < this.wrapEnd) {
       // Stage 3 — SEQUENTIAL HELICAL WHIP-WRAP over the struggling croc
       croc.update(dt);
-      body.coilLift = 0.3;
-      const uWrap = smoothstep(1.4, 7.4, ts);
+      body.coilLift = 0.3 + 0.14 * Math.sin(Math.PI * smoothstep(1.4, 9.0, ts)); // heaved up while loops pass under
+      const uWrap = smoothstep(1.4, this.wrapEnd, ts);
       // Deliver periodic coil-cinch recoil impulses to the crocodile as each loop locks on!
       const loopMilestone = Math.floor(uWrap * 3.0);
       if (loopMilestone > this.huntWrapRecoil) {
@@ -1509,9 +1529,15 @@ export class Titanoboa {
           // position along the body): the loop sweeps over the back and around, never through the croc.
           _c.applyMatrix4(_m4); _d.applyMatrix4(_m4);
           const th1 = Math.atan2(_c.x, _c.y), th0 = Math.atan2(_d.x, _d.y);
+          // Angle still to travel, kept CONTINUOUS. Wrapping each joint to the shortest way
+          // independently flipped neighbours at +-pi: one loop went over the back while its spot was under the belly,
+          // and the croc hull then locked it there (hunt coils 0.39 m mean / 1.24 m max off their helix).
           let dth = th0 - th1;
-          while (dth > Math.PI) dth -= Math.PI * 2;
-          while (dth < -Math.PI) dth += Math.PI * 2;
+          // continuity IN TIME per joint; a joint entering the blend seeds from the neighbour that entered before it
+          const ref = Number.isFinite(this.wrapD[i]) ? this.wrapD[i] : (i > 0 && Number.isFinite(this.wrapD[i - 1]) ? this.wrapD[i - 1] : 0);
+          while (dth - ref > Math.PI) dth -= Math.PI * 2;
+          while (dth - ref < -Math.PI) dth += Math.PI * 2;
+          this.wrapD[i] = dth;
           const th = th1 + dth * w;
           const r1 = Math.hypot(_c.x, _c.y), r0 = Math.hypot(_d.x, _d.y);
           const z = _c.z + (_d.z - _c.z) * w;
@@ -1520,13 +1546,21 @@ export class Titanoboa {
           const rr = Math.max(r1 + (r0 - r1) * w, rClear) + Math.sin(w * Math.PI) * 0.12;
           target.set(Math.sin(th) * rr, Math.cos(th) * rr, z).applyMatrix4(croc.root.matrixWorld);
         }
-        this.pos[i].lerp(target, clamp(16.0 * dt, 0, 0.36));
+        // travel around the croc's axis (a straight lerp cut through the hull and landed loops on the wrong side)
+        if (w < 0.999) this.moveAroundCroc(i, target, clamp((w < 0.05 ? this.coiledK : 16.0) * dt, 0, 0.6));
+        else this.pos[i].lerp(target, clamp(16.0 * dt, 0, 0.36));
       }
       return 'wrap';
     }
 
     // Stage 4 — COUPLED REACTIVE PERISTALTIC SQUEEZE
-    this.coilSlip = ts < 8.6;
+    // Coil turns may slide past each other until the loops have actually sorted onto their helix (a fixed 8.6 s cut-off
+    // locked crossed loops into a heap: 0.39 m mean / 1.24 m max off target, forever). Hysteresis: once sorted, stays off.
+    if (this.coilSlip || ts < 8.6) {
+      let err = 0;
+      for (let i = this.coilI0; i <= this.coilI1; i++) { this.sampleConstrictWorld(this.arcM[i], _f); err = Math.max(err, _f.distanceTo(this.pos[i])); }
+      this.coilSlip = ts < 8.6 || (err > 0.12 && ts < 20);
+    }
     if (!this.huntSqueezeTrig) {
       this.huntSqueezeTrig = true;
       this.prey.triggerStruggle();
@@ -1583,7 +1617,9 @@ export class Titanoboa {
       } else if (i < this.coilI0) {
         target.y += Math.sin(t * 2.2) * 0.012 + st * 0.018;
       }
-      this.moveAroundCroc(i, target, clamp((13.0 + sq * 7.0) * dt, 0, 0.32));
+      // loops still sorting after the hunt wrap: a hard pull (gentle 13-20/s locked crossed loops in place)
+      const kSort = this.coilSlip && i >= this.coilI0 && i <= this.coilI1 ? this.coiledK : 13.0 + sq * 7.0;
+      this.moveAroundCroc(i, target, clamp(kSort * dt, 0, 0.6));
     }
   }
 
@@ -1748,7 +1784,8 @@ export class Titanoboa {
       const r = this.rad[i];
 
       const gy = this.gorge.heightAt(p.x, p.z);
-      const mudYield = preyActive && i >= this.coilI0 && i <= this.coilI1 ? 0.24 : 0.0;
+      // while hunt loops are still sorting (coilSlip) they push deeper through the soft mud to pass under the croc's belly
+      const mudYield = preyActive && i >= this.coilI0 && i <= this.coilI1 ? (this.coilSlip ? 0.5 : 0.24) : 0.0;
       const floorY = gy + r * 0.84 - mudYield;
       if (p.y < floorY) {
         p.y = floorY;
@@ -1762,7 +1799,15 @@ export class Titanoboa {
       pushChain(trunk, p, r, i, 0.030);
       pushChain(bough, p, r, i, 0.026);
 
-      if (preyActive && this.prey) {
+      // While hunt loops are still sorting onto their helix (coilSlip), a coil joint below the croc's mid-plane may pass
+      // through the lower hull: that is the only way a loop thrown over the back can reach its spot under the belly
+      // (the belly-to-mud gap is narrower than the snake), and it happens out of sight between belly and mud.
+      let underPass = false;
+      if (preyActive && this.prey && this.coilSlip && i >= this.coilI0 && i <= this.coilI1) {
+        _d.setFromMatrixColumn(this.prey.root.matrixWorld, 1).normalize();
+        underPass = _c.subVectors(p, this.prey.torsoCenter).dot(_d) < -0.04;
+      }
+      if (preyActive && this.prey && !underPass) {
         for (let cIdx = 0; cIdx < this.prey.capsules.length; cIdx++) {
           const cap = this.prey.capsules[cIdx];
           closestPointOnSegment(p, cap.a, cap.b, _b);
