@@ -54,27 +54,29 @@ const HEAD_LEN = 0.27;
 const STAND_H = 0.575;
 /** Cross-sections along the dorsal line from the nose: [s, half-width, height above spine, depth below spine, keel] */
 const PROF: number[][] = [
-  [0.000, 0.018, 0.006, 0.026, 0],
-  [0.025, 0.036, 0.012, 0.050, 0],
-  [0.070, 0.044, 0.016, 0.064, 0],
-  [0.125, 0.054, 0.020, 0.074, 0],   // in front of the eyes
-  [0.165, 0.064, 0.026, 0.084, 0],   // eyes
-  [0.215, 0.072, 0.028, 0.108, 0.1], // jaw angle / cheeks
-  [0.260, 0.066, 0.032, 0.104, 0.1], // occiput
-  [0.320, 0.068, 0.038, 0.112, 0],   // throat latch (thick, short neck)
-  [0.400, 0.074, 0.040, 0.124, 0.1],
-  [0.480, 0.094, 0.040, 0.178, 0.3], // neck base, chest begins
-  [0.580, 0.122, 0.044, 0.250, 0.5], // withers / deep keeled chest
-  [0.760, 0.140, 0.050, 0.235, 0.25],// barrel
-  [0.900, 0.126, 0.056, 0.180, 0],
-  [0.980, 0.120, 0.058, 0.155, 0],   // loins (tucked flank / waist)
-  [1.080, 0.134, 0.066, 0.215, 0],   // rump / haunch (flank fold down to the stifle)
-  [1.150, 0.118, 0.062, 0.175, 0],   // croup rounds over into the tail
-  [1.200, 0.090, 0.054, 0.115, 0],
-  [1.250, 0.058, 0.044, 0.062, 0],   // tail base
-  [1.420, 0.040, 0.032, 0.038, 0],
-  [1.620, 0.026, 0.021, 0.025, 0],
-  [1.780, 0.010, 0.008, 0.010, 0],
+  // 29 Nov proportion pass vs board_phenacodus_v0: deeper horse-like face, slimmer throat / neck, deeper chest and
+  // barrel, haunch carried down toward the stifle (the thigh inside the body outline), milder waist tuck
+  [0.000, 0.020, 0.008, 0.030, 0],
+  [0.025, 0.036, 0.014, 0.056, 0],
+  [0.070, 0.042, 0.020, 0.072, 0],
+  [0.125, 0.050, 0.026, 0.088, 0],   // in front of the eyes
+  [0.165, 0.060, 0.032, 0.100, 0],   // eyes
+  [0.215, 0.066, 0.034, 0.122, 0.1], // jaw angle / deep cheeks
+  [0.260, 0.058, 0.034, 0.100, 0.1], // occiput
+  [0.320, 0.052, 0.036, 0.086, 0],   // throat latch (slim)
+  [0.400, 0.062, 0.040, 0.108, 0.1],
+  [0.480, 0.088, 0.042, 0.172, 0.3], // neck base, chest begins
+  [0.580, 0.120, 0.046, 0.272, 0.5], // withers / deep keeled chest (floor at the elbow)
+  [0.760, 0.140, 0.052, 0.266, 0.25],// barrel
+  [0.900, 0.128, 0.056, 0.212, 0],
+  [0.980, 0.120, 0.058, 0.188, 0],   // loins (mild tuck)
+  [1.080, 0.142, 0.066, 0.266, 0],   // haunch: thigh mass down to the stifle fold
+  [1.150, 0.126, 0.062, 0.212, 0],   // croup rounds over into the tail
+  [1.200, 0.090, 0.054, 0.125, 0],
+  [1.250, 0.048, 0.040, 0.054, 0],   // tail base (slimmer, as on the board)
+  [1.420, 0.028, 0.024, 0.028, 0],
+  [1.620, 0.017, 0.015, 0.017, 0],
+  [1.780, 0.007, 0.006, 0.007, 0],
 ];
 const BODY_S = 1.78;
 const S_OCC = 0.26;
@@ -92,10 +94,10 @@ interface LegDef {
 }
 // Straight, parasagittal digitigrade limbs (Phenacodus: keeled distal metapodials keep the swing in the sagittal plane).
 const LEGS: LegDef[] = [
-  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.064, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.060, 0.034, 0.021, 0.016, 0.016] },
-  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.064, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.060, 0.034, 0.021, 0.016, 0.016] },
-  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.066, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.034, 0.064, 0.040, 0.023, 0.017, 0.016] },
-  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.066, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.034, 0.064, 0.040, 0.023, 0.017, 0.016] },
+  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.064, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.068, 0.040, 0.022, 0.016, 0.016] },
+  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.064, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.068, 0.040, 0.022, 0.016, 0.016] },
+  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.066, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.080, 0.046, 0.024, 0.017, 0.016] },
+  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.066, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.080, 0.046, 0.024, 0.017, 0.016] },
 ];
 /** standing weight share per leg (front 54.5 % so the mean pitch torque about the root is zero) */
 const SHARE = [0.2725, 0.2725, 0.2275, 0.2275];
@@ -166,7 +168,7 @@ vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float
   col = mix(col, cream * 0.9, smoothstep(0.55, 0.8, aD) * smoothstep(0.12, 0.2, s) * (1.0 - smoothstep(0.4, 0.5, s)));
   col = mix(col, vec3(0.070, 0.050, 0.035), (1.0 - smoothstep(0.03, 0.09, s)) * (1.0 - belly));
   float eyeR = length(vec2((s - 0.165) / 0.022, (abs(c) - 0.066) / 0.020));
-  col = mix(col, cream * 0.95, smoothstep(1.4, 1.0, eyeR) * smoothstep(0.55, 0.9, eyeR) * step(part, 0.25));
+  col = mix(col, cream * 0.8, 0.35 * smoothstep(1.4, 1.0, eyeR) * smoothstep(0.55, 0.9, eyeR) * step(part, 0.25));
   // tail darkens toward the tip; legs dark below the knee / carpus
   col = mix(col, stripe, smoothstep(1.35, 1.75, s) * step(part, 0.25));
   if (part > 0.25 && part < 0.75) {
@@ -777,10 +779,10 @@ export class Phenacodus {
     // rises in the suspension, head lowered to drink; the head stays steadier than the neck (gaze stabilisation)
     const nod = Math.cos(ph * 2 - 0.25 * Math.PI * 4) * 0.045 * walk - Math.cos(ph - 0.58 * Math.PI * 2) * 0.13 * gal
       - Math.cos(ph * 2) * 0.02 * trot;
-    let neckA = 0.50 - 0.26 * gal - 0.12 * trot - 0.04 * walk - 1.05 * this.headDown + nod - this.pitch * 0.7;
-    const headA = -0.95 + 0.48 * gal + 0.22 * trot + 0.08 * walk + 0.18 * this.headDown - nod * 0.7 + 0.05 * Math.sin(t * 0.7);
+    let neckA = 0.74 - 0.40 * gal - 0.12 * trot - 0.04 * walk - 1.05 * this.headDown + nod - this.pitch * 0.7;
+    const headA = -1.18 + 0.56 * gal + 0.22 * trot + 0.08 * walk + 0.18 * this.headDown - nod * 0.7 + 0.05 * Math.sin(t * 0.7);
     // tail: low and curving at rest, streamed out at speed; lags the trunk's vertical motion (inertia)
-    const tailA = -0.95 + 0.62 * gal + 0.30 * trot + 0.08 * walk - this.vy * 0.12 + Math.sin(ph) * 0.07 * gal;
+    const tailA = -0.72 + 0.52 * gal + 0.30 * trot + 0.08 * walk - this.vy * 0.12 + Math.sin(ph) * 0.07 * gal;
     const tailSway = Math.sin(t * 1.3) * 0.1 * (1 - gal) + Math.sin(ph) * 0.12 * (walk + trot) - this.yawRate * 0.22;
     // trunk: hips -> withers; rump a little higher than the withers, loins arched (more when gathered)
     const hipX = -0.36 + 0.04 * this.flex, witX = 0.30;
@@ -791,7 +793,7 @@ export class Phenacodus {
     let tailLift = 0;
     for (let it = 0; it < 3; it++) {
       let x = hipX - 0.08, y = 0.012, a = tailA + tailLift;
-      for (let k = 0; k < 4; k++) { a += (k > 0 ? 0.16 : 0) * (1 - 0.8 * gal); x -= Math.cos(a) * 0.145; y += Math.sin(a) * 0.145; }
+      for (let k = 0; k < 4; k++) { a += (k > 0 ? 0.26 : 0) * (1 - 0.6 * gal); x -= Math.cos(a) * 0.145; y += Math.sin(a) * 0.145; }
       this.toWorld(x, y, 0, _v);
       const low = this.world.surfaceY(_v.x, _v.z) + 0.04 - _v.y;
       if (low <= 0) break;
@@ -801,7 +803,7 @@ export class Phenacodus {
     tailPts.push([tx, ty, 0]);
     for (let k = 0; k < 4; k++) {
       const segL = 0.145;
-      ang += (k > 0 ? 0.16 : 0) * (1 - 0.8 * gal);   // drooping curve at rest
+      ang += (k > 0 ? 0.26 : 0) * (1 - 0.6 * gal);   // low arc, tip curving up (board P1a / P5a)
       tx -= Math.cos(ang) * segL; ty += Math.sin(ang) * segL;
       tailPts.push([tx, ty, tailSway * (k + 1) * (k + 1) * 0.05]);
     }

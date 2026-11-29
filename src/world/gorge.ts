@@ -111,19 +111,22 @@ function prepMesh(g: BufferGeometry): BufferGeometry {
 }
 
 function makeHorsetailGeo(): BufferGeometry {
+  // Equisetum stem: 10 ridged faces, 6 rings for the sway, whorls of thin jointed branches angled up from the nodes
+  // (uv.y runs along every part so the shader puts the dark node sheaths at the joints)
   const parts: BufferGeometry[] = [];
   const h = 1.28;
-  const stem = new CylinderGeometry(0.012, 0.024, h, 5, 2);
+  const stem = new CylinderGeometry(0.011, 0.022, h, 10, 6);
   stem.translate(0, h * 0.5, 0);
   parts.push(prepMesh(stem));
-  for (let w = 0; w < 4; w++) {
-    const wy = 0.30 + w * 0.24;
-    const len = 0.22 - w * 0.028;
-    for (let k = 0; k < 5; k++) {
-      const ang = (k / 5) * Math.PI * 2 + w * 0.55;
-      const br = new CylinderGeometry(0.003, 0.007, len, 3, 1);
+  for (let w = 0; w < 6; w++) {
+    const wy = 0.26 + w * 0.165;
+    const len = 0.23 - w * 0.026;
+    const nb = 8;
+    for (let k = 0; k < nb; k++) {
+      const ang = (k / nb) * Math.PI * 2 + w * 0.41;
+      const br = new CylinderGeometry(0.0022, 0.0045, len, 3, 1);
       br.translate(0, len * 0.5, 0);
-      br.rotateZ(0.58);
+      br.rotateZ(0.62 - w * 0.03);
       br.rotateY(ang);
       br.translate(0, wy, 0);
       parts.push(prepMesh(br));
@@ -561,7 +564,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
 
   // 5. Dense Clumped Equisetum Horsetail Reed Stands
   const htGeo = makeHorsetailGeo();
-  const htMat = floraMaterial([0.098, 0.175, 0.052], 'solid');
+  const htMat = floraMaterial([0.098, 0.175, 0.052], 'horsetail');
   const htMats: Matrix4[] = [];
   for (let cl = 0; cl < 140; cl++) {
     const side = cl % 2 === 0 ? -1 : 1;
@@ -756,6 +759,43 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 37.9) * Math.PI * 2);
     sc.set(s, s * (0.9 + hash2(i, 41.1) * 0.45), s);
+    const m = new Matrix4().compose(p, q, sc);
+    bgTrunkMats.push(m);
+    bgCanopyMats.push(m);
+  }
+  // 8b. Walk mode: the forest closes all around the walkable set (the presets only ever looked along the river, so the
+  // ridges were bare hill against grey sky). Trees stand on the gorge walls and beyond the walk bounds, clear of the
+  // river corridor, the cypress, the E1 clearing / hunt bank and the Phenacodus trail.
+  for (let i = 0; i < 260; i++) {
+    const x = -41 + hash2(i, 51.3) * 82, z = -41 + hash2(i, 53.9) * 82;
+    const cx = riverCenterX(z);
+    if (Math.abs(x - cx) < RIVER_HALF_WIDTH * 2.0) continue;
+    if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 9.5) continue;
+    if (x > -15 && x < -2.5 && z > -1 && z < 13) continue;
+    if (distToTrail(x, z) < 1.8) continue;
+    if (z > -20 && z < 19 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue; // sparser near the banks
+    const y = gorgeHeightAt(x, z);
+    occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
+    const s = 0.8 + hash2(i, 57.7) * 1.1;
+    p.set(x, y - 0.8, z);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 59.3) * Math.PI * 2);
+    sc.set(s, s * (0.9 + hash2(i, 61.9) * 0.45), s);
+    const m = new Matrix4().compose(p, q, sc);
+    bgTrunkMats.push(m);
+    bgCanopyMats.push(m);
+  }
+  // 8c. Far tree line closing the horizon in every direction (taller trees on a 33-41 m ring at the terrain's edge)
+  for (let i = 0; i < 170; i++) {
+    const a = (i / 170) * Math.PI * 2 + (hash2(i, 71.1) - 0.5) * 0.05;
+    const r = 33 + hash2(i, 73.7) * 8;
+    const x = Math.sin(a) * r, z = Math.cos(a) * r;
+    if (Math.abs(x) > 41.5 || Math.abs(z) > 41.5) continue;
+    if (Math.abs(x - riverCenterX(z)) < RIVER_HALF_WIDTH * 1.2) continue;   // the river runs out between the walls
+    const y = gorgeHeightAt(x, z);
+    const s = 1.35 + hash2(i, 75.3) * 0.9;
+    p.set(x, y - 0.8, z);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 77.9) * Math.PI * 2);
+    sc.set(s, s * (0.95 + hash2(i, 79.1) * 0.4), s);
     const m = new Matrix4().compose(p, q, sc);
     bgTrunkMats.push(m);
     bgCanopyMats.push(m);

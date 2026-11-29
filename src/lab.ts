@@ -23,6 +23,7 @@ import { Titanoboa, type SerpentScenario } from './sim/serpent';
 import { DyrosauridPrey } from './sim/dyrosaurid';
 import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
 import { restoreState, snapState } from './sim/state_snap';
+import { Walker } from './walk';
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
@@ -105,6 +106,32 @@ fx.add(serpent.drips.mesh, serpent.trails.mesh, serpent.splashes.mesh, serpent.g
 
 const camera = new PerspectiveCamera(52, 1, 0.06, 400);
 world.add(camera);
+
+// ------------------------------------------------------------------ Walk mode (street-view, human scale)
+const walkCaps: { a: Vector3; b: Vector3; r: number }[] = [];
+const capPool: { a: Vector3; b: Vector3; r: number }[] = [];
+const cap = (k: number) => (capPool[k] ??= { a: new Vector3(), b: new Vector3(), r: 0.1 });
+let walkCapsFrame = -1;
+function creatureCaps() {
+  if (walkCapsFrame === frameNum && walkCaps.length) return walkCaps;
+  walkCapsFrame = frameNum;
+  walkCaps.length = 0;
+  let k = 0;
+  for (let i = 0; i + 1 < serpent.pos.length; i++) {
+    const c = cap(k++); c.a.copy(serpent.pos[i]); c.b.copy(serpent.pos[i + 1]); c.r = serpent.rad[i]; walkCaps.push(c);
+  }
+  if (prey.root.visible) for (const pc of prey.capsules) { const c = cap(k++); c.a.copy(pc.a); c.b.copy(pc.b); c.r = pc.r; walkCaps.push(c); }
+  if (phen.group.visible) { const c = cap(k++); phen.toWorld(-0.36, -0.12, 0, c.a); phen.toWorld(0.34, -0.12, 0, c.b); c.r = 0.2; walkCaps.push(c); }
+  return walkCaps;
+}
+const walker = new Walker({
+  gorge,
+  waterY: (x, z) => river.heightAt(x, z, simTime, riverFlow),
+  bodies: creatureCaps,
+  stamp: (x, z, r, s) => { if (waterOn) wake.stamp(x, z, r, s); },
+});
+let walkFocusN = 0;
+const _wDir = new Vector3();
 
 const clayMat = new MeshStandardMaterial({ color: new Color(0.46, 0.48, 0.46), roughness: 0.72, metalness: 0.0 });
 const wireMat = new MeshBasicMaterial({ color: 0x62e89e, wireframe: true });
@@ -301,7 +328,7 @@ function stepSim(dt: number, recordSnap = true) {
     const phenOn = serpent.scenario === 'phenacodus_run';
     snapHistory.push({
       serp: serpent.captureSnapshot(),
-      hunt: snapState(serpent, ['pos', 'prev', 'wet', 'mud', 'gorge', 'prey']),
+      hunt: snapState(serpent, ['pos', 'prev', 'wet', 'mud', 'gorge', 'prey', 'ambushReadyPos', 'constrictLocal', 'macroCurve', 'macroArc', 'boughCoilCurve', 'boughCoilArc', 'd1Curve', 'd1Arc']),
       prey: snapState(prey, ['body', 'root', 'skinHolder', 'headHolder', 'jaw', 'homePos']),
       croc: prey.body ? snapState(prey.body, SKIP_CROC) : null,
       phen: phenOn ? snapState(phen, ['group', 'skin', 'fur', 'world', 'events']) : null,
@@ -357,9 +384,11 @@ function seekToTime(targetSec: number) {
 }
 
 const camFocus = new Vector3();
+const _c3 = new Vector3();
+let walkFocusTarget = 6;
 /** Dynamically fit the 2048x2048 directional shadow frustum to the hero focus -> sub-cm macro shadows in C1, 3x sharper coils in E1/B1! */
 function updateHeroShadow() {
-  const half = Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
+  const half = walker.active ? 12 : Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
   const sc = sun.shadow.camera;
   if (Math.abs(sc.right - half) > 0.05) {
     sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
@@ -382,16 +411,29 @@ function drawFrame(dt: number) {
     _phenT.set(phen.root.x, phen.rootY - 0.05, phen.root.z);
     orbit.target.lerp(_phenT, Math.min(1, dt * 3.5));
   }
-  camFocus.copy(orbit.target).add(orbit.pan);
-  const cp = Math.cos(orbit.pitch);
-  camera.position.set(
-    camFocus.x + Math.sin(orbit.yaw) * cp * orbit.dist,
-    camFocus.y + Math.sin(orbit.pitch) * orbit.dist,
-    camFocus.z + Math.cos(orbit.yaw) * cp * orbit.dist,
-  );
-  camera.lookAt(camFocus);
-  camera.fov = orbit.fov;
-  camera.updateProjectionMatrix();
+  if (walker.active) {
+    walker.update(dt);
+    walker.dir(_wDir);
+    camera.position.copy(walker.eye);
+    camFocus.copy(walker.eye).addScaledVector(_wDir, 7);   // shadow frustum centred a few metres ahead
+    camera.lookAt(_c3.copy(walker.eye).add(_wDir));
+    camera.fov = walker.fov;
+    camera.updateProjectionMatrix();
+    // lens autofocus on what you look at (measured every 3rd frame, eased like a lens hunting)
+    if ((walkFocusN++ % 3) === 0) walkFocusTarget = walker.measureFocus();
+    walker.focus += (walkFocusTarget - walker.focus) * Math.min(1, dt * 7);
+  } else {
+    camFocus.copy(orbit.target).add(orbit.pan);
+    const cp = Math.cos(orbit.pitch);
+    camera.position.set(
+      camFocus.x + Math.sin(orbit.yaw) * cp * orbit.dist,
+      camFocus.y + Math.sin(orbit.pitch) * orbit.dist,
+      camFocus.z + Math.cos(orbit.yaw) * cp * orbit.dist,
+    );
+    camera.lookAt(camFocus);
+    camera.fov = orbit.fov;
+    camera.updateProjectionMatrix();
+  }
 
   updateHeroShadow();
 
@@ -410,11 +452,13 @@ function drawFrame(dt: number) {
   R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
 
   // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
-  const focusD = camera.position.distanceTo(camFocus);
-  R.planarRefl = focusD > 2.2;
+  const focusD = walker.active ? walker.focus : camera.position.distanceTo(camFocus);
+  R.planarRefl = walker.active || focusD > 2.2;
   R.post.uFocusDist.value = focusD;
   const macroBoost = focusD < 2.4 ? 1.38 : (focusD < 7.0 ? 1.0 : 0.52);
-  R.post.uDofAmt.value = (shadeMode === 'normal' || shadeMode === 'clay') ? dofStrength * macroBoost : 0.0;
+  // walking: a human eye's depth of field is shallow only up close, so a gentler lens than the wildlife presets
+  const walkK = walker.active ? 0.55 : 1.0;
+  R.post.uDofAmt.value = (shadeMode === 'normal' || shadeMode === 'clay') ? dofStrength * macroBoost * walkK : 0.0;
 
   R.render(world, water, fx, camera, simTime);
 
@@ -435,6 +479,11 @@ const ndc = new Vector2();
 let dragBtn = -1, lastX = 0, lastY = 0;
 
 canvas.addEventListener('pointerdown', (e) => {
+  if (walker.active) {
+    if (!TEST && e.button === 0 && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+    dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
+    return;
+  }
   if (e.shiftKey && e.button === 0) {
     ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
@@ -450,7 +499,14 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointerup', (e) => { dragBtn = -1; canvas.releasePointerCapture(e.pointerId); });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('mousemove', (e) => {
+  if (walker.active && document.pointerLockElement === canvas) walker.look(e.movementX, e.movementY);
+});
 canvas.addEventListener('pointermove', (e) => {
+  if (walker.active) {
+    if (document.pointerLockElement !== canvas && dragBtn >= 0) { walker.look(-(e.clientX - lastX) * 1.6, -(e.clientY - lastY) * 1.6); lastX = e.clientX; lastY = e.clientY; }
+    return;
+  }
   if (dragBtn < 0) return;
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
@@ -465,11 +521,18 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  if (walker.active) { walker.zoom(e.deltaY); return; }
   orbit.dist = Math.max(0.65, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.0012)));
 }, { passive: false });
 
+const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft']);
+window.addEventListener('keyup', (e) => { if (walker.active && WALK_KEYS.has(e.code)) walker.key(e.code, false); });
+window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (e.code === 'KeyV') { setWalk(!walker.active); return; }
+  if (walker.active && WALK_KEYS.has(e.code)) { e.preventDefault(); walker.key(e.code, true); return; }
+  if (walker.active && e.code === 'Escape') { if (document.pointerLockElement !== canvas) setWalk(false); return; }
   if (e.code === 'Space') { e.preventDefault(); paused = !paused; refreshUI(); }
   else if (e.code === 'KeyG') {
     showGizmos = !showGizmos;
@@ -512,6 +575,7 @@ ui.innerHTML = `
       <div class="lab-grid">
         ${PRESET_LIST.map(([id, c]) => `<button class="lab-btn alt" data-cam="${id}">${c.lbl}</button>`).join('')}
       </div>
+      <button class="lab-btn amber" id="btn-walk" style="width:100%;margin-top:4px">Walk the Gorge (V)</button>
     </div>
     <div class="lab-sec">
       <div class="lab-lbl"><span>Shading &amp; Inspection</span><span>G · W · L</span></div>
@@ -551,7 +615,12 @@ ui.innerHTML = `
       </div>
     </div>
   </aside>
-  <div class="lab-hint">Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
+  <div class="walk-hud">
+    <div class="walk-dot"></div>
+    <button class="lab-btn walk-exit" id="btn-walk-exit">Exit Walk (V)</button>
+    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Scroll</b> lens · <b>F</b> strike · <b>Esc</b> release · <b>V</b> exit</div>
+  </div>
+  <div class="lab-hint">V: Walk · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
   <aside class="lab-tel">
     <div class="kv"><span>Perf</span><b id="t-perf">-</b></div>
     <div class="kv"><span>Scenario</span><b id="t-sc">bough_coil</b></div>
@@ -593,6 +662,8 @@ $$('[data-sc]').forEach((b) => b.addEventListener('click', () => applyScenario(b
 $$('[data-cam]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.cam as CamPresetId)));
 $$('[data-shade]').forEach((b) => b.addEventListener('click', () => { applyShade(b.dataset.shade as ShadeMode); refreshUI(); }));
 $('#btn-strike').addEventListener('click', () => serpent.triggerStrike());
+$('#btn-walk').addEventListener('click', () => setWalk(true));
+$('#btn-walk-exit').addEventListener('click', () => setWalk(false));
 $('#btn-struggle').addEventListener('click', () => {
   if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
   prey.triggerStruggle();
@@ -650,6 +721,53 @@ $('#btn-snap-png').addEventListener('click', () => {
   a.click();
 });
 
+/** Default viewpoint: left bank above the E1 clearing, looking across to the cypress and the river. */
+const WALK_SPAWN = { x: -9.2, z: 8.8, look: new Vector3(-4.2, 0.6, 1.2) };
+let walkHintT = 0;
+function setWalk(on: boolean) {
+  if (on === walker.active) return;
+  if (on) {
+    // street view from where the orbit camera stood (if that is a legal place to stand), else the bank spawn
+    const cp = camera.position;
+    let x = cp.x, z = cp.z, yaw: number, pitch = 0;
+    _wDir.subVectors(camFocus, cp);
+    if (walker.canStand(x, z) && _wDir.lengthSq() > 1e-6) {
+      yaw = Math.atan2(-_wDir.x, -_wDir.z);
+      pitch = Math.max(-0.5, Math.min(0.4, Math.atan2(_wDir.y, Math.hypot(_wDir.x, _wDir.z)) * 0.5));
+    } else {
+      x = WALK_SPAWN.x; z = WALK_SPAWN.z;
+      yaw = Math.atan2(-(WALK_SPAWN.look.x - x), -(WALK_SPAWN.look.z - z));
+      pitch = -0.06;
+    }
+    walker.place(x, z, yaw, pitch);
+    walker.fov = 58;
+    walker.focus = walkFocusTarget = 6;
+    walker.active = true;
+    ui.classList.add('walking');
+    canvas.classList.add('walk');
+    const hint = $('#walk-hint');
+    hint.classList.remove('fade');
+    clearTimeout(walkHintT);
+    walkHintT = window.setTimeout(() => hint.classList.add('fade'), 6000);
+  } else {
+    walker.active = false;
+    walker.clearKeys();
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+    // hand back to the orbit camera looking at the same thing from the same place
+    walker.dir(_wDir);
+    orbit.target.copy(walker.eye).addScaledVector(_wDir, 4);
+    orbit.pan.set(0, 0, 0);
+    orbit.dist = 4;
+    orbit.yaw = Math.atan2(-_wDir.x, -_wDir.z);
+    orbit.pitch = -Math.asin(Math.max(-1, Math.min(1, _wDir.y)));
+    orbit.fov = walker.fov;
+    phenFollow = false;
+    ui.classList.remove('walking');
+    canvas.classList.remove('walk');
+  }
+  refreshUI();
+}
+
 function refreshUI() {
   $$('[data-sc]').forEach((b) => b.classList.toggle('on', b.dataset.sc === serpent.scenario));
   $$('[data-cam]').forEach((b) => b.classList.toggle('on', b.dataset.cam === activePreset));
@@ -691,12 +809,13 @@ resize();
 applyLighting('forest');
 // Warm-up: compile every scenario's programs (croc skin/head, Phenacodus coat + fur shells, splashes, their shadow
 // variants) and JIT its code paths once at load, so the first switch into a scenario no longer hitches (was 30-70 ms).
-for (const sc of ['prey_constriction', 'ambush_hunt', 'phenacodus_run', 'river_emergence'] as SerpentScenario[]) {
+for (const sc of (Q.has('nowarm') ? [] : ['prey_constriction', 'ambush_hunt', 'phenacodus_run', 'river_emergence']) as SerpentScenario[]) {
   applyScenario(sc, true);
   for (let i = 0; i < 3; i++) stepSim(1 / 60, false);
   drawFrame(1 / 60);
 }
 applyScenario('bough_coil', true);
+if (Q.has('walk')) setWalk(true);
 
 let last = performance.now();
 function loop(now: number) {
@@ -751,6 +870,33 @@ const labApi = {
   setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
   stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },
   stepBack() { stepBackFrame(); drawFrame(1 / 60); return this.state(); },
+  /** Walk mode: on/off, optional placement {x, z, yaw, pitch} */
+  walk(on: boolean, at?: { x: number; z: number; yaw: number; pitch?: number }) {
+    setWalk(on);
+    if (on && at) walker.place(at.x, at.z, at.yaw, at.pitch ?? 0);
+    drawFrame(1 / 60);
+    return walker.state();
+  },
+  walkInput(inp: { f?: number; s?: number; run?: boolean; crouch?: boolean; fov?: number; yaw?: number; pitch?: number }) {
+    Object.assign(walker.input, { f: inp.f ?? 0, s: inp.s ?? 0, run: !!inp.run, crouch: !!inp.crouch });
+    if (inp.fov !== undefined) walker.fov = inp.fov;
+    if (inp.yaw !== undefined) walker.yaw = inp.yaw;
+    if (inp.pitch !== undefined) walker.pitch = inp.pitch;
+  },
+  /** advance sim + walker together (renders every 6th frame), returning the worst body penetration seen */
+  walkStep(sec: number) {
+    const n = Math.max(1, Math.round(sec * 60));
+    let pen = 0, minEye = 9, maxEye = 0, maxDepth = 0;
+    for (let i = 0; i < n; i++) {
+      stepSim(1 / 60, false);
+      if (i === n - 1 || (i % 6) === 0) drawFrame(1 / 60); else { walker.update(1 / 60); }
+      pen = Math.max(pen, walker.penetration());
+      const st = walker.state();
+      minEye = Math.min(minEye, st.eyeAboveGround); maxEye = Math.max(maxEye, st.eyeAboveGround); maxDepth = Math.max(maxDepth, st.depth);
+    }
+    return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth };
+  },
+  walkState() { return walker.state(); },
   stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
   /** record-and-step (like the live loop): n frames with back-step history */
   stepRec(n = 1) { for (let i = 0; i < n; i++) stepSim(1 / 60, true); drawFrame(1 / 60); return this.state(); },

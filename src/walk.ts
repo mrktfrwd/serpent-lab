@@ -1,0 +1,338 @@
+/**
+ * SERPENT LAB — Walk mode: a street-view / first-person camera at human scale inside the Paleocene gorge.
+ *
+ * The first test of turning a lab into an immersive space: you stand on the bank at 1.65 m eye height and walk up to a
+ * 13 m Titanoboa. Same renderer, same light, same creatures (they keep simulating); only the camera changes.
+ *
+ *  - Input: WASD / arrows move, mouse looks (pointer lock on click; plain drag also works), Shift runs, C crouches
+ *    (0.95 m eye: creature eye level), scroll changes the lens (20-75 deg vertical FOV, ~65-24 mm on full frame).
+ *  - Body: a 0.28 m capsule from knee height to the crown. Ground = everything solid under the feet (terrain, root
+ *    knees, boulders, the fallen log: `surfaceTopAt`); steps up to 0.42 m, no climbing slopes steeper than ~40 deg.
+ *    Horizontal push-out against the gorge BVH (cypress buttresses, log, boulders), solid trunks (tree ferns, the
+ *    background forest), and the live creatures (snake spine capsules, croc hull, Phenacodus).
+ *  - Water: wading slows you with depth (river bed, thigh-deep allowed); the deep channel (> 0.95 m) stops you.
+ *    Every stride in the water stamps a ring into the live GPU wake.
+ *  - Optics: a gentle gait bob (eye stabilised, ~1 cm), autofocus on what you look at (centre-ray onto the scene and
+ *    the creatures, smoothed like a lens hunting), shadow frustum fitted around you.
+ */
+import { Line3, Ray, Vector3 } from 'three';
+import type { MeshBVH } from 'three-mesh-bvh';
+import type { GorgeArena } from './world/gorge';
+
+export interface WalkBody { /** creature capsules (world) to keep the walker out of */ caps: { a: Vector3; b: Vector3; r: number }[] }
+
+export interface WalkWorld {
+  gorge: GorgeArena;
+  waterY: (x: number, z: number) => number;
+  /** creature capsules, refreshed every frame by the owner */
+  bodies: () => WalkBody['caps'];
+  /** water ring at a footfall */
+  stamp: (x: number, z: number, r: number, s: number) => void;
+}
+
+const EYE = 1.65, EYE_CROUCH = 0.95, RADIUS = 0.28, KNEE = 0.45, STEP = 0.42;
+const SPEED_WALK = 1.45, SPEED_RUN = 3.4, SPEED_CROUCH = 0.7;
+const MAX_WADE = 0.95;
+/** walkable area: inside the gorge set (background forest / far hills beyond) */
+const BOUNDS = { x0: -24, x1: 24, z0: -30, z1: 20 };
+
+const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3();
+const _seg = new Line3();
+const _t1 = new Vector3(), _t2 = new Vector3();
+
+export class Walker {
+  active = false;
+  readonly feet = new Vector3();
+  readonly eye = new Vector3();
+  readonly vel = new Vector3();
+  yaw = 0;
+  pitch = 0;
+  fov = 58;
+  crouch = 0;
+  /** inputs: forward/back (-1..1), strafe right (-1..1), run, crouch */
+  input = { f: 0, s: 0, run: false, crouch: false };
+  focus = 6;
+  depth = 0;          // water depth at the feet (m)
+  blocked = 0;        // metres of motion refused this frame (debug / verify)
+  private bob = 0;
+  private stepPh = 0;
+  private lastStamp = 0;
+  private groundY = 0;
+  private readonly keys = new Set<string>();
+  private readonly ray = new Ray();
+  private solids: { x: number; z: number; r: number; y0: number; y1: number }[];
+
+  constructor(private readonly w: WalkWorld) {
+    // solid trunks from the sight occluders: tree-fern trunks and the background forest (not ferns / horsetails)
+    this.solids = w.gorge.occluders.filter((o) => o.r >= 0.14 && o.r <= 0.6 && o.y1 - o.y0 > 2.0);
+  }
+
+  // ------------------------------------------------------------------ placement
+  /** Stand at (x, z) looking along yaw (rad, three convention: camera looks down -Z at yaw 0). */
+  place(x: number, z: number, yaw: number, pitch = 0) {
+    // never start in the deep channel or inside a trunk: nearest legal spot on a growing spiral
+    if (!this.canStand(x, z)) {
+      for (let k = 1; k < 400; k++) {
+        const a = k * 2.39996, r = 0.12 * Math.sqrt(k);
+        if (this.canStand(x + Math.cos(a) * r, z + Math.sin(a) * r)) { x += Math.cos(a) * r; z += Math.sin(a) * r; break; }
+      }
+    }
+    this.feet.set(clamp(x, BOUNDS.x0, BOUNDS.x1), 0, clamp(z, BOUNDS.z0, BOUNDS.z1));
+    this.groundY = this.ground(this.feet.x, this.feet.z);
+    this.feet.y = this.groundY;
+    this.yaw = yaw; this.pitch = pitch;
+    this.vel.set(0, 0, 0);
+    this.pushOut();
+    this.updateEye(0);
+  }
+
+  /** Is (x, z) a legal place to stand (dry or shallow, inside the set, clear of solids)? */
+  canStand(x: number, z: number) {
+    if (x < BOUNDS.x0 || x > BOUNDS.x1 || z < BOUNDS.z0 || z > BOUNDS.z1) return false;
+    const g = this.ground(x, z);
+    if (this.w.waterY(x, z) - g > MAX_WADE * 0.8) return false;
+    for (const s of this.solids) if (Math.hypot(x - s.x, z - s.z) < s.r + RADIUS) return false;
+    return true;
+  }
+
+  // ------------------------------------------------------------------ input
+  key(code: string, down: boolean) {
+    if (down) this.keys.add(code); else this.keys.delete(code);
+    const k = this.keys;
+    this.input.f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    this.input.s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    this.input.run = k.has('ShiftLeft') || k.has('ShiftRight');
+    this.input.crouch = k.has('KeyC') || k.has('ControlLeft');
+  }
+  clearKeys() { this.keys.clear(); this.input = { f: 0, s: 0, run: false, crouch: false }; }
+  look(dx: number, dy: number) {
+    const k = 0.0021 * (this.fov / 58);       // slower look when zoomed in
+    this.yaw -= dx * k;
+    this.pitch = clamp(this.pitch - dy * k, -1.35, 1.35);
+  }
+  zoom(deltaY: number) { this.fov = clamp(this.fov * Math.exp(deltaY * 0.001), 20, 75); }
+
+  // ------------------------------------------------------------------ physics
+  private ground(x: number, z: number) {
+    const g = this.w.gorge;
+    return Math.max(g.heightAt(x, z), g.surfaceTopAt(x, z));
+  }
+
+  update(dt: number) {
+    dt = Math.min(dt, 0.05);
+    this.blocked = 0;
+    this.crouch += ((this.input.crouch ? 1 : 0) - this.crouch) * Math.min(1, dt * 8);
+    // wading: slower with depth (water drag ~ depth), no running in the river
+    this.depth = Math.max(0, this.w.waterY(this.feet.x, this.feet.z) - this.feet.y);
+    const wade = 1 - 0.62 * clamp(this.depth / MAX_WADE, 0, 1);
+    const top = (this.input.crouch ? SPEED_CROUCH : this.input.run && this.depth < 0.25 ? SPEED_RUN : SPEED_WALK) * wade;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);   // forward on the ground
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);    // right
+    let mx = fx * this.input.f + rx * this.input.s, mz = fz * this.input.f + rz * this.input.s;
+    const ml = Math.hypot(mx, mz);
+    if (ml > 1) { mx /= ml; mz /= ml; }
+    // human acceleration: ~0.35 s to walking pace, a bit quicker to stop
+    const acc = ml > 0.01 ? 6 : 9;
+    this.vel.x += (mx * top - this.vel.x) * Math.min(1, dt * acc);
+    this.vel.z += (mz * top - this.vel.z) * Math.min(1, dt * acc);
+
+    // move in sub-steps (never more than 10 cm, so thin trunks and boulder edges are not tunnelled)
+    const dist = Math.hypot(this.vel.x, this.vel.z) * dt;
+    const n = Math.max(1, Math.ceil(dist / 0.1));
+    for (let i = 0; i < n; i++) this.moveBy(this.vel.x * dt / n, this.vel.z * dt / n);
+
+    // feet follow the ground: quick step up, fall under gravity-ish down
+    const gy = this.ground(this.feet.x, this.feet.z);
+    this.groundY = gy;
+    const dy = gy - this.feet.y;
+    this.feet.y += dy > 0 ? dy * Math.min(1, dt * 14) : Math.max(dy, -dt * 4.5);
+
+    // gait: ~1.8 strides / s walking, footfall water rings when wading
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    this.stepPh += dt * (1.1 + 0.75 * sp) * Math.PI * 2 * (sp > 0.08 ? 1 : 0);
+    this.bob += ((sp > 0.08 ? 1 : 0) - this.bob) * Math.min(1, dt * 4);
+    if (this.depth > 0.04 && sp > 0.15 && this.stepPh - this.lastStamp > Math.PI) {
+      this.lastStamp = this.stepPh;
+      this.w.stamp(this.feet.x + rx * 0.12 * Math.sign(Math.sin(this.stepPh)), this.feet.z + rz * 0.12 * Math.sign(Math.sin(this.stepPh)), 0.35 + this.depth * 0.5, 0.35 + 0.25 * Math.min(1, sp / 2));
+    }
+    this.updateEye(dt);
+  }
+
+  private moveBy(dx: number, dz: number) {
+    const ox = this.feet.x, oz = this.feet.z;
+    let nx = clamp(ox + dx, BOUNDS.x0, BOUNDS.x1), nz = clamp(oz + dz, BOUNDS.z0, BOUNDS.z1);
+    // step height and slope: refuse a move whose ground rises more than a step (or ~40 deg sustained)
+    const g0 = this.ground(ox, oz), g1 = this.ground(nx, nz);
+    const run = Math.hypot(nx - ox, nz - oz);
+    const rise = g1 - Math.max(this.feet.y, g0);
+    const slope = run > 1e-4 ? (this.w.gorge.heightAt(nx, nz) - this.w.gorge.heightAt(ox, oz)) / run : 0;
+    // deep water: stop at the drop-off
+    const deep = this.w.waterY(nx, nz) - g1 > MAX_WADE - 0.07;   // margin: river ripples + the feet settling
+    if (rise > STEP || slope > 0.85 || deep) {
+      // slide along the obstacle: try the axis moves on their own
+      const tryX = this.okMove(ox, oz, nx, oz), tryZ = this.okMove(ox, oz, ox, nz);
+      if (tryX && Math.abs(dx) >= Math.abs(dz)) { nz = oz; } else if (tryZ) { nx = ox; } else if (tryX) { nz = oz; } else { nx = ox; nz = oz; }
+      this.blocked += run - Math.hypot(nx - ox, nz - oz);
+    }
+    this.feet.x = nx; this.feet.z = nz;
+    this.pushOut();
+  }
+
+  private okMove(ox: number, oz: number, nx: number, nz: number) {
+    const g0 = this.ground(ox, oz), g1 = this.ground(nx, nz);
+    const run = Math.hypot(nx - ox, nz - oz);
+    if (run < 1e-5) return false;
+    const slope = (this.w.gorge.heightAt(nx, nz) - this.w.gorge.heightAt(ox, oz)) / run;
+    return g1 - Math.max(this.feet.y, g0) <= STEP && slope <= 0.85 && this.w.waterY(nx, nz) - g1 <= MAX_WADE - 0.07;
+  }
+
+  /** Horizontal push-out of the body capsule from the gorge mesh, trunks and creatures. */
+  private pushOut() {
+    const h = EYE - (EYE - EYE_CROUCH) * this.crouch;
+    const y0 = Math.max(this.feet.y, this.groundY) + KNEE, y1 = this.feet.y + h + 0.1;
+    for (let it = 0; it < 3; it++) {
+      let moved = false;
+      // 1. BVH (cypress, buttresses, log, boulders; terrain triangles are below the knee and never touch the capsule
+      //    except on a wall steeper than the slope limit, where pushing out is right anyway)
+      _seg.start.set(this.feet.x, y0, this.feet.z);
+      _seg.end.set(this.feet.x, y1, this.feet.z);
+      const bvh: MeshBVH = this.w.gorge.bvh;
+      const box = { min: new Vector3(this.feet.x - RADIUS, y0 - RADIUS, this.feet.z - RADIUS), max: new Vector3(this.feet.x + RADIUS, y1 + RADIUS, this.feet.z + RADIUS) };
+      bvh.shapecast({
+        intersectsBounds: (b) => b.min.x <= box.max.x && b.max.x >= box.min.x && b.min.y <= box.max.y && b.max.y >= box.min.y && b.min.z <= box.max.z && b.max.z >= box.min.z,
+        intersectsTriangle: (tri) => {
+          const d = tri.closestPointToSegment(_seg, _t1, _t2);
+          if (d < RADIUS) {
+            // horizontal push (the body stands upright; vertical is the ground's job)
+            _a.subVectors(_t2, _t1); _a.y = 0;
+            let l = _a.length();
+            if (l < 1e-5) { tri.getNormal(_a); _a.y = 0; l = _a.length(); if (l < 1e-5) return false; }
+            _a.multiplyScalar((RADIUS - d) / l);
+            this.feet.x += _a.x; this.feet.z += _a.z;
+            _seg.start.x = _seg.end.x = this.feet.x; _seg.start.z = _seg.end.z = this.feet.z;
+            moved = true;
+          }
+          return false;
+        },
+      });
+      // 2. trunks (vertical cylinders)
+      for (const s of this.solids) {
+        if (y1 < s.y0 || y0 > s.y1) continue;
+        const dx = this.feet.x - s.x, dz = this.feet.z - s.z, d = Math.hypot(dx, dz), m = s.r + RADIUS;
+        if (d < m && d > 1e-5) { this.feet.x = s.x + dx / d * m; this.feet.z = s.z + dz / d * m; moved = true; }
+      }
+      // 3. creatures (capsules): you can walk right up to the Titanoboa, not through it
+      for (const c of this.w.bodies()) {
+        _seg.start.set(this.feet.x, y0 - KNEE + 0.1, this.feet.z); _seg.end.set(this.feet.x, y1, this.feet.z);
+        closestSegSeg(_seg.start, _seg.end, c.a, c.b, _c, _d);
+        _a.subVectors(_c, _d); _a.y = 0;
+        const l = _a.length(), m = c.r + RADIUS * 0.8;
+        if (_c.distanceTo(_d) < m && l > 1e-5) { _a.multiplyScalar((m - _c.distanceTo(_d)) / l); this.feet.x += _a.x; this.feet.z += _a.z; moved = true; }
+      }
+      if (!moved) break;
+    }
+  }
+
+  private updateEye(dt: number) {
+    const h = EYE - (EYE - EYE_CROUCH) * this.crouch;
+    // eye stabilised: ~1 cm vertical at each footfall, ~0.6 cm side to side per stride
+    const b = this.bob * (1 - 0.6 * this.crouch);
+    const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
+    this.eye.set(
+      this.feet.x + rx * Math.sin(this.stepPh * 0.5) * 0.006 * b,
+      this.feet.y + h - Math.abs(Math.cos(this.stepPh * 0.5)) * 0.011 * b,
+      this.feet.z + rz * Math.sin(this.stepPh * 0.5) * 0.006 * b,
+    );
+    // never below the water surface + 5 cm when wading deep, never inside the ground on a steep bank
+    const wy = this.w.waterY(this.eye.x, this.eye.z);
+    if (this.eye.y < wy + 0.05) this.eye.y = wy + 0.05;
+    const gy = this.ground(this.eye.x, this.eye.z) + 0.3;
+    if (this.eye.y < gy) this.eye.y = gy;
+    void dt;
+  }
+
+  /** forward look direction */
+  dir(out: Vector3) {
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+  }
+
+  /** Autofocus: distance along the centre ray to the gorge or a creature (smoothed by the caller). */
+  measureFocus(): number {
+    this.ray.origin.copy(this.eye);
+    this.dir(this.ray.direction);
+    let best = 60;
+    const hit = this.w.gorge.bvh.raycastFirst(this.ray, 2, 0.1, 60);
+    if (hit) best = hit.distance;
+    for (const c of this.w.bodies()) {
+      // ray vs capsule (approximate: closest approach of the ray to the segment)
+      const d = raySegDist(this.ray, c.a, c.b, _a);
+      if (d < c.r) { const t = _a.subVectors(_a, this.eye).dot(this.ray.direction); if (t > 0.1 && t < best) best = t; }
+    }
+    // water surface
+    if (this.ray.direction.y < -0.02) {
+      const t = (this.w.waterY(this.eye.x, this.eye.z) - this.eye.y) / this.ray.direction.y;
+      if (t > 0.1 && t < best) best = t;
+    }
+    return best;
+  }
+
+  state() {
+    return {
+      feet: this.feet.toArray().map((v) => +v.toFixed(3)), eye: this.eye.toArray().map((v) => +v.toFixed(3)),
+      eyeAboveGround: +(this.eye.y - this.ground(this.eye.x, this.eye.z)).toFixed(3),
+      yaw: +this.yaw.toFixed(3), pitch: +this.pitch.toFixed(3), fov: +this.fov.toFixed(1),
+      speed: +Math.hypot(this.vel.x, this.vel.z).toFixed(2), depth: +this.depth.toFixed(2), focus: +this.focus.toFixed(2),
+    };
+  }
+
+  /** Worst penetration of the body capsule into the gorge mesh / trunks / creatures right now (verify). */
+  penetration() {
+    const h = EYE - (EYE - EYE_CROUCH) * this.crouch;
+    const y0 = Math.max(this.feet.y, this.groundY) + KNEE, y1 = this.feet.y + h + 0.1;
+    _seg.start.set(this.feet.x, y0, this.feet.z); _seg.end.set(this.feet.x, y1, this.feet.z);
+    let worst = 0;
+    this.w.gorge.bvh.shapecast({
+      intersectsBounds: (b) => b.min.x <= this.feet.x + RADIUS && b.max.x >= this.feet.x - RADIUS && b.min.z <= this.feet.z + RADIUS && b.max.z >= this.feet.z - RADIUS && b.max.y >= y0 - RADIUS && b.min.y <= y1 + RADIUS,
+      intersectsTriangle: (tri) => { const d = tri.closestPointToSegment(_seg, _t1, _t2); worst = Math.max(worst, RADIUS - d); return false; },
+    });
+    for (const s of this.solids) if (!(y1 < s.y0 || y0 > s.y1)) worst = Math.max(worst, s.r + RADIUS - Math.hypot(this.feet.x - s.x, this.feet.z - s.z));
+    for (const c of this.w.bodies()) {
+      closestSegSeg(_seg.start.setY(y0 - KNEE + 0.1), _seg.end, c.a, c.b, _c, _d);
+      worst = Math.max(worst, c.r + RADIUS * 0.8 - _c.distanceTo(_d));
+    }
+    return Math.max(0, worst);
+  }
+}
+
+function clamp(x: number, a: number, b: number) { return Math.max(a, Math.min(b, x)); }
+
+/** closest points between segments p1-q1 and p2-q2 (Ericson 5.1.9) */
+function closestSegSeg(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3, c1: Vector3, c2: Vector3) {
+  const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z;
+  const d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z;
+  const rx = p1.x - p2.x, ry = p1.y - p2.y, rz = p1.z - p2.z;
+  const a = d1x * d1x + d1y * d1y + d1z * d1z, e = d2x * d2x + d2y * d2y + d2z * d2z, f = d2x * rx + d2y * ry + d2z * rz;
+  let s = 0, t = 0;
+  if (a <= 1e-9 && e <= 1e-9) { /* points */ }
+  else if (a <= 1e-9) { t = clamp(f / e, 0, 1); }
+  else {
+    const c = d1x * rx + d1y * ry + d1z * rz;
+    if (e <= 1e-9) { s = clamp(-c / a, 0, 1); }
+    else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z, den = a * e - b * b;
+      s = den > 1e-9 ? clamp((b * f - c * e) / den, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp(-c / a, 0, 1); } else if (t > 1) { t = 1; s = clamp((b - c) / a, 0, 1); }
+    }
+  }
+  c1.set(p1.x + d1x * s, p1.y + d1y * s, p1.z + d1z * s);
+  c2.set(p2.x + d2x * t, p2.y + d2y * t, p2.z + d2z * t);
+}
+
+/** distance from a ray to a segment; `out` = the closest point on the ray */
+function raySegDist(ray: Ray, a: Vector3, b: Vector3, out: Vector3) {
+  const far = _b.copy(ray.direction).multiplyScalar(60).add(ray.origin);
+  closestSegSeg(ray.origin, far, a, b, out, _d);
+  return out.distanceTo(_d);
+}

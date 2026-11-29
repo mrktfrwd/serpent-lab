@@ -44,6 +44,12 @@ for (const sc of ['bough_coil', 'river_emergence', 'prey_constriction', 'macro_a
   perfMap[sc] = p.ms;
   await new Promise((r) => setTimeout(r, 60));
 }
+// Walk mode (street view at 1.65 m, the whole forest in view): timed walking toward the hunt
+perfMap.walk_hunt = await page.evaluate(() => {
+  const L = window.__lab; L.scenario('ambush_hunt', true); L.simOnly(12);
+  L.walk(true, { x: -7.8, z: 8.2, yaw: 2.7, pitch: -0.1 }); L.walkInput({ f: 0.3 });
+  const a = L.perf(45), b = L.perf(45); L.walkInput({}); L.walk(false); return Math.min(a.ms, b.ms);
+});
 check('serpent/1080p frame time < 16 ms (Metal GPU finished)', Object.values(perfMap).every((m) => m < 16), perfMap);
 
 const scenarios = [
@@ -200,6 +206,27 @@ check('serpent/macro_anatomy open-jaw clears mossy bough (zero chin clip)', gape
 
 const nanPx = await page.evaluate(() => { window.__lab.scenario('ambush_hunt', true); window.__lab.play(5.0); return window.__lab.checkNaN(); });
 check('serpent/no NaN black pixels on ambush strike', nanPx === 0, { blackPx: nanPx });
+
+// Walk mode: a body that never passes through the gorge, trunks or creatures; eye height held; the deep channel stops you
+const walk = await page.evaluate(() => {
+  const L = window.__lab; const runs = {};
+  const go = (name, sc, at, inp, sec, simT = 0) => { L.scenario(sc, true); if (simT) L.simOnly(simT); L.walk(true, at); L.walkInput(inp); runs[name] = L.walkStep(sec); L.walkInput({}); };
+  go('intoCypress', 'bough_coil', { x: -5.6, z: 3.5, yaw: 0, pitch: 0 }, { f: 1 }, 5);
+  go('intoRiver', 'bough_coil', { x: -6.5, z: -6, yaw: -Math.PI / 2, pitch: 0 }, { f: 1, run: true }, 8);
+  go('intoConstriction', 'prey_constriction', { x: -8.6, z: 4.4, yaw: -Math.PI / 2, pitch: 0 }, { f: 1 }, 5);
+  go('crouchHunt', 'ambush_hunt', { x: -8.6, z: 8.8, yaw: 2.6, pitch: 0 }, { f: 1, crouch: true }, 4, 12);
+  go('upTheBank', 'bough_coil', { x: 4, z: 2, yaw: -Math.PI / 2, pitch: 0 }, { f: 1, run: true }, 8);
+  L.walk(false);
+  return runs;
+});
+const wPen = Math.max(...Object.values(walk).map((r) => r.pen));
+const wEye = Object.entries(walk).filter(([k]) => k !== 'crouchHunt').map(([, r]) => r);
+check('walk/body never inside the gorge mesh, trunks or creatures (pen < 0.02 m)', wPen < 0.02, Object.fromEntries(Object.entries(walk).map(([k, r]) => [k, r.pen])));
+check('walk/eye height held (standing 1.5-1.75 m end of each walk, crouched ~0.95 m)',
+  wEye.every((r) => r.eyeAboveGround > 1.5 && r.eyeAboveGround < 1.75) && Math.abs(walk.crouchHunt.eyeAboveGround - 0.95) < 0.1,
+  Object.fromEntries(Object.entries(walk).map(([k, r]) => [k, r.eyeAboveGround])));
+check('walk/deep channel stops the walker (wading depth <= 0.95 m)', walk.intoRiver.maxDepth <= 0.95 && walk.intoRiver.maxDepth > 0.2, { maxDepth: walk.intoRiver.maxDepth, feet: walk.intoRiver.feet });
+check('walk/moves (not stuck) and never NaN', Object.values(walk).every((r) => r.feet.every(Number.isFinite)) && walk.upTheBank.speed > 0.3, { upTheBank: walk.upTheBank.feet, speed: walk.upTheBank.speed });
 
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 

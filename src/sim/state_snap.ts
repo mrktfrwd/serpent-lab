@@ -2,7 +2,8 @@
  * SERPENT LAB — generic dynamic-state snapshot for the -1f frame back-step.
  * Copies an object's own simulation state: primitives, Vector3 / Quaternion, typed arrays, and arrays / plain objects
  * of those (recursively). Scene-graph objects, geometries, materials, functions and other class instances are skipped
- * (they are rebuilt from the state, or owned elsewhere). Restore writes back IN PLACE so references stay valid.
+ * (they are rebuilt from the state, or owned elsewhere), as are typed arrays over 4096 elements (render buffers).
+ * Restore writes back IN PLACE so references stay valid.
  */
 import { Quaternion, Vector3 } from 'three';
 
@@ -14,7 +15,10 @@ function copyVal(v: unknown, depth: number): Snap | undefined {
   if (typeof v !== 'object') return undefined;
   if (v instanceof Vector3) return v.clone();
   if (v instanceof Quaternion) return v.clone();
-  if (v instanceof Float32Array || v instanceof Float64Array || v instanceof Int32Array || v instanceof Uint8Array) return v.slice();
+  if (v instanceof Float32Array || v instanceof Float64Array || v instanceof Int32Array || v instanceof Uint8Array) {
+    // render buffers (skin positions / normals, gizmo lines) are rebuilt from the spine state: never copied per frame
+    return v.length <= 4096 ? v.slice() : undefined;
+  }
   if (depth <= 0) return undefined;
   if (Array.isArray(v)) {
     const out: unknown[] = [];

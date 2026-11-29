@@ -149,3 +149,23 @@ html, body {
 .lab-tel .kv span { color: var(--mist); }
 .lab-tel .kv b { color: var(--ink); font-weight: 600; }
 .lab-tel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px; }
+
+/* ---------------------------------------------------------------- Walk mode (street-view camera) */
+#lab-ui.walking .lab-rail, #lab-ui.walking .lab-tel, #lab-ui.walking .lab-bar, #lab-ui.walking .lab-hint { display: none; }
+.walk-hud { display: none; }
+#lab-ui.walking .walk-hud { display: block; }
+.walk-hint {
+  position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+  padding: 8px 14px; background: rgba(8, 13, 10, 0.62); border: 1px solid var(--line); backdrop-filter: blur(8px);
+  color: var(--ink); font-size: 11px; letter-spacing: .06em; white-space: nowrap; transition: opacity 1.2s ease;
+}
+.walk-hint b { color: var(--amber); font-weight: 600; }
+.walk-hint.fade { opacity: 0; }
+.walk-exit {
+  position: absolute; top: 14px; right: 14px; pointer-events: auto;
+}
+.walk-dot {
+  position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
+  background: rgba(232, 237, 230, 0.55); box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+}
+#c.walk { cursor: crosshair; }

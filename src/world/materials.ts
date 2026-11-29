@@ -214,11 +214,13 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     }
     diffuseColor.rgb = max(col, vec3(0.012));
     float baseRough = mix(mix(0.76, 0.64, moss), 0.13, wet);
-    roughnessFactor = mix(baseRough, 0.035, puddle);
-    sw_specK = mix(mix(0.60, 1.85, wet), 3.1, puddle);
+    roughnessFactor = mix(baseRough, 0.07, puddle);
+    // under the canopy a puddle mirrors mostly dark foliage, not the open overcast sky the env map holds: at eye level
+    // the old 3.1x sky gain read as white concrete across the E1 clearing (walk mode)
+    sw_specK = mix(mix(0.55, 1.25, wet), 1.35, puddle);
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-gorge-terrain-v5');
+  `, 'sl-gorge-terrain-v6');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */
@@ -337,7 +339,7 @@ export function fungiMaterial(): MeshStandardMaterial {
 /** Prehistoric flora using botanical fern_atlas/fern_nor & moss_tuft textures + natural backlit subsurface transmission! */
 export function floraMaterial(
   tint: [number, number, number] = [0.10, 0.16, 0.06],
-  cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'bromeliad' | 'litter' = 'solid',
+  cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'bromeliad' | 'litter' | 'horsetail' = 'solid',
 ): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: new Color(...tint), roughness: 0.68, metalness: 0.0, side: DoubleSide });
   const swayVert = (cutout === 'litter' || cutout === 'moss_cushion') ? '' : /* glsl */ `
@@ -380,6 +382,19 @@ export function floraMaterial(
     float v = clamp(vMUv.y, 0.0, 1.0);
     float bladeW = pow(max(1.0 - v, 1e-4), 0.62) * smoothstep(0.0, 0.12, v) * 0.95;
     if (ax > bladeW) discard;
+  ` : cutout === 'horsetail' ? /* glsl */ `
+    // Equisetum: jointed, finely ridged stems; at every node a dark toothed sheath over a pale collar (walk-mode scale)
+    float seg = vMUv.y * 11.0;
+    float f = fract(seg);
+    float ridge = 0.5 + 0.5 * cos(vMUv.x * 6.2831 * 12.0);
+    float teeth = step(0.5, fract(vMUv.x * 12.0 + 0.25));
+    float sheath = (1.0 - smoothstep(0.035, 0.075 + 0.03 * teeth, f));
+    float collar = smoothstep(0.075, 0.095, f) * (1.0 - smoothstep(0.10, 0.13, f));
+    float rnd = sw_h21(floor(vWPos.xz * 3.0) + floor(seg));
+    vec3 g = diffuseColor.rgb * (0.78 + 0.30 * ridge) * (0.88 + 0.22 * rnd) * mix(0.92, 1.08, vMUv.y);
+    g = mix(g, vec3(0.020, 0.017, 0.012), sheath * 0.92);
+    g = mix(g, vec3(0.30, 0.31, 0.22), collar * 0.55);
+    diffuseColor.rgb = g;
   ` : cutout === 'litter' ? /* glsl */ `
     // Tiny irregular mud-soaked decaying forest leaves (dark wet umber, jagged outline -> never bright oval discs!)
     vec2 q = (vMUv - 0.5) * 2.0;
