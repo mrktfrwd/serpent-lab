@@ -132,7 +132,7 @@ export class Renderer {
       uPx: { value: new Vector2() }, uT: { value: 0 },
       uExposure: { value: 1.02 }, uLookPow: { value: 1.0 }, uLookSat: { value: 1.38 }, uSharp: { value: 0.65 },
       uFogStart: { value: 7.5 }, uFogDens: { value: 0.021 },
-      uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 },
+      uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 }, uLensWet: { value: 0 },
     };
     this.compM = fs(COMPOSITE, { ...this.post, ...SKY, ...WATER });
     this.compM.toneMapped = false;
@@ -437,7 +437,7 @@ const COMPOSITE = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D tC, tD, tDof, tBloom, tShaft;
 uniform mat4 uInvProj, uCamWorld; uniform vec3 uCamPos2; uniform vec2 uPx;
-uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt;
+uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt, uLensWet;
 
 vec3 sw_agx(vec3 color){
   const mat3 toRec2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
@@ -498,10 +498,26 @@ void main(){
   float under = smoothstep(0.004, -0.004, np.y - wh);
 
   if (under > 0.001) {
+    // tannin water: ~2 m visibility, warm amber scatter; suspended silt motes drifting with the current
     float dl = min(dist, 80.0);
-    vec3 Tr = exp(-vec3(0.42, 0.56, 1.05) * dl);
-    vec3 scat = vec3(0.042, 0.048, 0.026) * (0.5 + 0.5 * uSunAmt);
-    col = mix(col, col * Tr + scat * (1.0 - Tr), under);
+    vec3 Tr = exp(-vec3(0.62, 0.84, 1.55) * dl);
+    vec3 scat = vec3(0.046, 0.044, 0.020) * (0.5 + 0.5 * uSunAmt);
+    vec3 uw = col * Tr + scat * (1.0 - Tr);
+    float motes = 0.0;
+    for (int k = 0; k < 6; k++) {
+      float tk = 0.25 + float(k) * 0.42;
+      if (tk > dist) break;
+      vec3 q = (uCamPos2 + rd * tk) * 9.0 + vec3(0.0, uT * 0.08, uT * 0.35);
+      vec3 cell = floor(q), f = fract(q) - 0.5;
+      vec3 o = vec3(fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453),
+                    fract(sin(dot(cell, vec3(39.346, 11.135, 83.155))) * 24634.6345),
+                    fract(sin(dot(cell, vec3(73.156, 52.235, 9.151))) * 56445.2345)) - 0.5;
+      vec3 dd = f - o * 0.8;
+      float r = length(dd - rd * dot(dd, rd));
+      motes += smoothstep(0.045, 0.0, r) * step(0.82, fract(o.x * 7.3 + o.y * 3.1 + 0.5)) * exp(-tk * 0.9);
+    }
+    uw += vec3(0.20, 0.17, 0.10) * motes * (0.4 + 0.6 * uSunAmt);
+    col = mix(col, uw, under);
   } else if (d < 1.0) {
     float hk = exp(-max(wp.y - uLevel, 0.0) * 0.13);
     float fog = 1.0 - exp(-max(dist - uFogStart, 0.0) * uFogDens * (0.48 + 0.65 * hk));
@@ -516,6 +532,36 @@ void main(){
     float beam = exp(-dot(perp, perp) * 0.032) * smoothstep(3.0, 14.0, dist) * smoothstep(-1.0, 5.5, q.y);
     float streak = 0.62 + 0.38 * sin(perp.x * 0.95 - perp.y * 0.45 + 1.2);
     col += vec3(0.32, 0.22, 0.10) * beam * streak * uBreak * uSunAmt * 0.58;
+  }
+
+  if (uLensWet > 0.01) {
+    // water on the lens after surfacing: sparse, irregular droplets (out of focus: soft, blurred refraction), the larger
+    // ones sliding down and leaving a short trail, all drying out over ~2 s
+    vec2 a = vec2(uPx.y / uPx.x, 1.0);
+    float wet = 0.0; vec2 nrm = vec2(0.0);
+    for (int L = 0; L < 2; L++) {
+      float sc = L == 0 ? 5.0 : 11.0;
+      vec2 q = uv * a * sc + vec2(float(L) * 3.7, 0.0);
+      vec2 cell = floor(q);
+      float h = fract(sin(dot(cell, vec2(127.1, 311.7)) + float(L) * 17.0) * 43758.5453);
+      if (h < 0.72) continue;
+      float slide = (L == 0 ? 0.35 : 0.0) * (1.0 - uLensWet) * fract(h * 5.1);
+      vec2 f = fract(q + vec2(0.0, slide * 2.0)) - 0.5;
+      vec2 o = vec2(fract(h * 13.7), fract(h * 71.3)) - 0.5;
+      float rad = mix(0.10, 0.30, fract(h * 3.3)) * (L == 0 ? 1.0 : 0.6) * (0.6 + 0.4 * uLensWet);
+      vec2 dv = (f - o * 0.45) * vec2(1.0, 0.82 + 0.3 * fract(h * 9.1));
+      dv += 0.04 * vec2(sin(dv.y * 21.0 + h * 6.0), cos(dv.x * 17.0 + h * 4.0));   // irregular outline
+      float dd = length(dv) / max(rad, 1e-3);
+      float m = smoothstep(1.0, 0.7, dd);
+      if (m > wet) { wet = m; nrm = dv / max(rad, 1e-3); }
+    }
+    wet *= uLensWet;
+    if (wet > 0.001) {
+      vec2 ro = -nrm * 0.028 * wet;
+      vec3 rc = (texture2D(tC, clamp(uv + ro, 0.001, 0.999)).rgb + texture2D(tC, clamp(uv + ro + uPx * 3.0, 0.001, 0.999)).rgb
+               + texture2D(tC, clamp(uv + ro - uPx * 3.0, 0.001, 0.999)).rgb) / 3.0;
+      col = mix(col, rc * 1.03 + vec3(0.012) * smoothstep(0.4, 0.9, length(nrm)), wet * 0.9);
+    }
   }
 
   col += texture2D(tBloom, uv).rgb * 0.12;

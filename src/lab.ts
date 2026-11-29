@@ -128,7 +128,12 @@ const walker = new Walker({
   gorge,
   waterY: (x, z) => river.heightAt(x, z, simTime, riverFlow),
   bodies: creatureCaps,
-  stamp: (x, z, r, s) => { if (waterOn) wake.stamp(x, z, r, s); },
+  stamp: (x, z, r, s, depth, footfall) => {
+    if (!waterOn) return;
+    wake.stamp(x, z, r, s);
+    // a footfall in the shallows throws a little water (more the shallower: the foot lifts clear of the surface)
+    if (footfall) serpent.splashes.burst(x, river.heightAt(x, z, simTime, riverFlow) + 0.02, z, depth < 0.45 ? 7 : 3, 0.9 + (0.45 - Math.min(0.45, depth)) * 1.6, false);
+  },
 });
 let walkFocusN = 0;
 const _wDir = new Vector3();
@@ -437,7 +442,8 @@ function drawFrame(dt: number) {
 
   updateHeroShadow();
 
-  wake.update(gl, dt, 0, 0);
+  // the 44 m wake field scrolls with the walker (centre on the scenario area otherwise)
+  if (walker.active) wake.update(gl, dt, walker.feet.x, walker.feet.z); else wake.update(gl, dt, 0, 0);
   river.mesh.visible = waterOn;
   WATER.uTime.value = simTime;
   WATER.uFlow.value = riverFlow;
@@ -450,6 +456,7 @@ function drawFrame(dt: number) {
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
   R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+  R.post.uLensWet.value = walker.active && !walker.underwater ? Math.max(0, 1 - walker.sinceSurface / 2.4) ** 1.5 : 0;
 
   // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
   const focusD = walker.active ? walker.focus : camera.position.distanceTo(camFocus);
@@ -525,7 +532,7 @@ canvas.addEventListener('wheel', (e) => {
   orbit.dist = Math.max(0.65, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.0012)));
 }, { passive: false });
 
-const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft']);
+const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyQ']);
 window.addEventListener('keyup', (e) => { if (walker.active && WALK_KEYS.has(e.code)) walker.key(e.code, false); });
 window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
@@ -618,7 +625,7 @@ ui.innerHTML = `
   <div class="walk-hud">
     <div class="walk-dot"></div>
     <button class="lab-btn walk-exit" id="btn-walk-exit">Exit Walk (V)</button>
-    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Scroll</b> lens · <b>F</b> strike · <b>Esc</b> release · <b>V</b> exit</div>
+    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Q</b> duck under · <b>Scroll</b> lens · <b>F</b> strike · <b>Esc</b> release · <b>V</b> exit</div>
   </div>
   <div class="lab-hint">V: Walk · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
   <aside class="lab-tel">
@@ -877,8 +884,8 @@ const labApi = {
     drawFrame(1 / 60);
     return walker.state();
   },
-  walkInput(inp: { f?: number; s?: number; run?: boolean; crouch?: boolean; fov?: number; yaw?: number; pitch?: number }) {
-    Object.assign(walker.input, { f: inp.f ?? 0, s: inp.s ?? 0, run: !!inp.run, crouch: !!inp.crouch });
+  walkInput(inp: { f?: number; s?: number; run?: boolean; crouch?: boolean; duck?: boolean; fov?: number; yaw?: number; pitch?: number }) {
+    Object.assign(walker.input, { f: inp.f ?? 0, s: inp.s ?? 0, run: !!inp.run, crouch: !!inp.crouch, duck: !!inp.duck });
     if (inp.fov !== undefined) walker.fov = inp.fov;
     if (inp.yaw !== undefined) walker.yaw = inp.yaw;
     if (inp.pitch !== undefined) walker.pitch = inp.pitch;
@@ -897,6 +904,7 @@ const labApi = {
     return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth };
   },
   walkState() { return walker.state(); },
+  walkMap(res = 0.25) { return walker.reachMap(WALK_SPAWN.x, WALK_SPAWN.z, res); },
   stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
   /** record-and-step (like the live loop): n frames with back-step history */
   stepRec(n = 1) { for (let i = 0; i < n; i++) stepSim(1 / 60, true); drawFrame(1 / 60); return this.state(); },

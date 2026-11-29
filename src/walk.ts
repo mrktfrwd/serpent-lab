@@ -4,7 +4,8 @@
  * The first test of turning a lab into an immersive space: you stand on the bank at 1.65 m eye height and walk up to a
  * 13 m Titanoboa. Same renderer, same light, same creatures (they keep simulating); only the camera changes.
  *
- *  - Input: WASD / arrows move, mouse looks (pointer lock on click; plain drag also works), Shift runs, C crouches
+ *  - Input: WASD / arrows move, mouse looks (pointer lock on click; plain drag also works), Shift runs, Q ducks the head
+ *    under the water (deeper than ~0.45 m), C crouches
  *    (0.95 m eye: creature eye level), scroll changes the lens (20-75 deg vertical FOV, ~65-24 mm on full frame).
  *  - Body: a 0.28 m capsule from knee height to the crown. Ground = everything solid under the feet (terrain, root
  *    knees, boulders, the fallen log: `surfaceTopAt`); steps up to 0.42 m, no climbing slopes steeper than ~40 deg.
@@ -26,8 +27,8 @@ export interface WalkWorld {
   waterY: (x: number, z: number) => number;
   /** creature capsules, refreshed every frame by the owner */
   bodies: () => WalkBody['caps'];
-  /** water ring at a footfall */
-  stamp: (x: number, z: number, r: number, s: number) => void;
+  /** water ring (footfall: also a splash) */
+  stamp: (x: number, z: number, r: number, s: number, depth: number, footfall: boolean) => void;
 }
 
 const EYE = 1.65, EYE_CROUCH = 0.95, RADIUS = 0.28, KNEE = 0.45, STEP = 0.42;
@@ -50,13 +51,19 @@ export class Walker {
   fov = 58;
   crouch = 0;
   /** inputs: forward/back (-1..1), strafe right (-1..1), run, crouch */
-  input = { f: 0, s: 0, run: false, crouch: false };
+  input = { f: 0, s: 0, run: false, crouch: false, duck: false };
+  /** 0..1 head under the surface (Q in water deeper than ~0.45 m) */
+  duck = 0;
+  /** seconds since the head came up out of the water (lens droplets) */
+  sinceSurface = 99;
+  underwater = false;
   focus = 6;
   depth = 0;          // water depth at the feet (m)
   blocked = 0;        // metres of motion refused this frame (debug / verify)
   private bob = 0;
   private stepPh = 0;
   private lastStamp = 0;
+  private wakeOdo = 0;
   private groundY = 0;
   private readonly keys = new Set<string>();
   private readonly ray = new Ray();
@@ -103,8 +110,9 @@ export class Walker {
     this.input.s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     this.input.run = k.has('ShiftLeft') || k.has('ShiftRight');
     this.input.crouch = k.has('KeyC') || k.has('ControlLeft');
+    this.input.duck = k.has('KeyQ');
   }
-  clearKeys() { this.keys.clear(); this.input = { f: 0, s: 0, run: false, crouch: false }; }
+  clearKeys() { this.keys.clear(); this.input = { f: 0, s: 0, run: false, crouch: false, duck: false }; }
   look(dx: number, dy: number) {
     const k = 0.0021 * (this.fov / 58);       // slower look when zoomed in
     this.yaw -= dx * k;
@@ -153,7 +161,14 @@ export class Walker {
     this.bob += ((sp > 0.08 ? 1 : 0) - this.bob) * Math.min(1, dt * 4);
     if (this.depth > 0.04 && sp > 0.15 && this.stepPh - this.lastStamp > Math.PI) {
       this.lastStamp = this.stepPh;
-      this.w.stamp(this.feet.x + rx * 0.12 * Math.sign(Math.sin(this.stepPh)), this.feet.z + rz * 0.12 * Math.sign(Math.sin(this.stepPh)), 0.35 + this.depth * 0.5, 0.35 + 0.25 * Math.min(1, sp / 2));
+      const side = Math.sign(Math.sin(this.stepPh));
+      this.w.stamp(this.feet.x + rx * 0.12 * side, this.feet.z + rz * 0.12 * side, 0.35 + this.depth * 0.5, 0.35 + 0.25 * Math.min(1, sp / 2), this.depth, true);
+    }
+    // legs pushing through the water: a continuous V-wake (small rings laid every ~12 cm of travel)
+    this.wakeOdo += sp * dt;
+    if (this.depth > 0.08 && this.wakeOdo > 0.12) {
+      this.wakeOdo = 0;
+      this.w.stamp(this.feet.x, this.feet.z, 0.22 + this.depth * 0.25, 0.10 + 0.12 * Math.min(1, sp / 1.5), this.depth, false);
     }
     this.updateEye(dt);
   }
@@ -234,7 +249,11 @@ export class Walker {
   }
 
   private updateEye(dt: number) {
-    const h = EYE - (EYE - EYE_CROUCH) * this.crouch;
+    // duck: in water deeper than ~0.45 m you can put your head under (eye ~0.3 m above the bed, slowly, like a person)
+    const canDuck = this.depth > 0.45;
+    this.duck += ((this.input.duck && canDuck ? 1 : 0) - this.duck) * Math.min(1, dt * 2.6);
+    const h0 = EYE - (EYE - EYE_CROUCH) * this.crouch;
+    const h = h0 + (0.3 - h0) * this.duck;
     // eye stabilised: ~1 cm vertical at each footfall, ~0.6 cm side to side per stride
     const b = this.bob * (1 - 0.6 * this.crouch);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
@@ -243,9 +262,13 @@ export class Walker {
       this.feet.y + h - Math.abs(Math.cos(this.stepPh * 0.5)) * 0.011 * b,
       this.feet.z + rz * Math.sin(this.stepPh * 0.5) * 0.006 * b,
     );
-    // never below the water surface + 5 cm when wading deep, never inside the ground on a steep bank
+    // the eye passes the surface quickly (a head never hovers in the meniscus) and stays 5 cm clear of it otherwise
     const wy = this.w.waterY(this.eye.x, this.eye.z);
-    if (this.eye.y < wy + 0.05) this.eye.y = wy + 0.05;
+    const wantUnder = this.duck > 0.5;
+    if (wantUnder) this.eye.y = Math.min(this.eye.y, wy - 0.06); else if (this.eye.y < wy + 0.05) this.eye.y = wy + 0.05;
+    const wasUnder = this.underwater;
+    this.underwater = this.eye.y < wy;
+    if (wasUnder && !this.underwater) this.sinceSurface = 0; else this.sinceSurface += dt;
     const gy = this.ground(this.eye.x, this.eye.z) + 0.3;
     if (this.eye.y < gy) this.eye.y = gy;
     void dt;
@@ -284,6 +307,43 @@ export class Walker {
       yaw: +this.yaw.toFixed(3), pitch: +this.pitch.toFixed(3), fov: +this.fov.toFixed(1),
       speed: +Math.hypot(this.vel.x, this.vel.z).toFixed(2), depth: +this.depth.toFixed(2), focus: +this.focus.toFixed(2),
     };
+  }
+
+  /**
+   * Walkability map (review tool): BFS from (sx, sz) over a `res` m grid with the walker's own rules (step, slope,
+   * deep water, body clearance). Codes: 0 solid (body would intersect), 1 reachable, 2 standable but unreachable,
+   * 3 deep water, 4 too steep to stand. Returns the grid row-major over BOUNDS (x fastest).
+   */
+  reachMap(sx: number, sz: number, res = 0.25) {
+    const nx = Math.round((BOUNDS.x1 - BOUNDS.x0) / res) + 1, nz = Math.round((BOUNDS.z1 - BOUNDS.z0) / res) + 1;
+    const code = new Uint8Array(nx * nz);
+    const save = this.feet.clone(), saveG = this.groundY;
+    const X = (i: number) => BOUNDS.x0 + i * res, Z = (k: number) => BOUNDS.z0 + k * res;
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const x = X(i), z = Z(k), g = this.ground(x, z);
+      if (this.w.waterY(x, z) - g > MAX_WADE - 0.07) { code[k * nx + i] = 3; continue; }
+      const sl = Math.max(Math.abs(this.w.gorge.heightAt(x + 0.2, z) - this.w.gorge.heightAt(x - 0.2, z)), Math.abs(this.w.gorge.heightAt(x, z + 0.2) - this.w.gorge.heightAt(x, z - 0.2))) / 0.4;
+      if (sl > 0.85) { code[k * nx + i] = 4; continue; }
+      this.feet.set(x, g, z); this.groundY = g;
+      code[k * nx + i] = this.penetration() > 0.06 ? 0 : 2;
+    }
+    // BFS with the step rule between neighbours
+    const si = Math.round((sx - BOUNDS.x0) / res), sk = Math.round((sz - BOUNDS.z0) / res);
+    const q: number[] = [];
+    if (code[sk * nx + si] === 2) { code[sk * nx + si] = 1; q.push(sk * nx + si); }
+    while (q.length) {
+      const c = q.shift()!, i = c % nx, k = (c / nx) | 0, g0 = this.ground(X(i), Z(k));
+      for (const [di, dk] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = i + di, kk = k + dk;
+        if (ii < 0 || kk < 0 || ii >= nx || kk >= nz) continue;
+        const n = kk * nx + ii;
+        if (code[n] !== 2) continue;
+        if (this.ground(X(ii), Z(kk)) - g0 > STEP) continue;
+        code[n] = 1; q.push(n);
+      }
+    }
+    this.feet.copy(save); this.groundY = saveG;
+    return { nx, nz, res, x0: BOUNDS.x0, z0: BOUNDS.z0, code: Array.from(code) };
   }
 
   /** Worst penetration of the body capsule into the gorge mesh / trunks / creatures right now (verify). */

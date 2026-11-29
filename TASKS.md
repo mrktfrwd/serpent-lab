@@ -100,3 +100,37 @@ Same renderer, light and live creatures; only the camera changes. Press **V** (o
 - [x] The set had only ever been seen from the presets: forest on the gorge walls (260 trees clear of the river, cypress, E1 bank, Phenacodus trail) and a far tree line on all sides (the ridges were bare hill against grey sky); background trunks 18-sided with buttressed root flare; *Equisetum* rebuilt (10-ridged jointed stems, dark node sheaths over a pale collar, 6 whorls x 8 branches); wet mud / puddles mirror the forest wall, not the open sky (terrain horizon occlusion: at eye level the E1 mud read as pale dry sand). The presets now show forest behind every shot (`m5_hyper.jpg` regenerated, checked vs `board_v0.jpg`).
 - [x] `verify.mjs` walk checks: body pen < 2 cm into cypress / river / constriction / hunt / up the bank (max 2.7 mm), eye height held (1.64 / crouched 0.94), deep channel stops at 0.92 m, moves and never NaN; walk frame time 5.1 ms @ 1080p. **ALL PASS (40 s)**. `tools/probe_walk.mjs` (scripted street-view frames + numbers), `tools/probe_walk_input.mjs` (real keys / mouse / wheel on the live rAF loop). Postcards: `artifacts/lab/walk_v1.jpg`.
 - [ ] Open (walk scale shows what the presets hid): croc tail / flank hide reads as a square grid up close; conifer canopy cards read as flat blotches when you look up; tree-fern and bank-fern cards are flat at arm's length; no sound (footsteps, river, canopy); no touch / gamepad input.
+
+## M6 — Immersive Gorge (plan, 29 Nov; Joe: "close out all open items for walk mode immersive … realism pass on the overall environment … review our animal assets … review our other labs … a beautiful, realistic experience")
+Gate: every view you can walk to holds up at eye level (by eye, side by side with the board), 0 errors, < 16 ms @ 1080p, verify ALL PASS.
+
+**A. Hunt head smoothness** — [x] done (`380ada7`): skull latched on the bite, 9,100 -> <= 36 deg/s through the wrap; verify check added.
+
+**B. Walk path / walkability** — `tools/walk_map.mjs` (BFS with the walker's own rules): 2,000 m2 reachable from the bank spawn, 1.8 m2 cut off (between cypress buttresses), nothing too steep; the river is crossable only at the shoal ford (z ~ 8). Remaining:
+- [ ] Flora that parts around you (horsetails, ferns, tree-fern fronds bend away from the walker instead of the camera passing through cards).
+- [ ] A natural game trail you can read without markers (trodden litter / mud along the Phenacodus route + the ford) so the walk has a line through the set.
+- [ ] Walk map as a verify check (reachable area / cut-off islands never regress).
+
+**C. In the water** — "how do we look in the water":
+- [ ] Wading: V-wake trailing the legs, splash + drips at each footfall, wet-bank darkening where you stepped.
+- [ ] Head under the surface (crouch in the shallows, or the deep channel edge): waterline split, tea-amber underwater murk, caustics on the bed, the submerged coil seen from below the surface (Slackwater's underwater pass, ported). Lens droplets for a second after surfacing.
+
+**D. Environment realism pass** (untouched since M1 at walk scale):
+- [ ] Canopy: conifer crowns are flat card blotches from below; layered crowns, light through gaps, falling particles / drips from the canopy.
+- [ ] Ground cover at the feet: leaf litter geometry, seedlings, mosses, small ferns along banks; mud footprints.
+- [ ] Light: shafts through the canopy reaching the floor, mist layered by height, wet sheen after drips.
+- [ ] River: surface detail at 1-3 m (flow lines, foam, floating debris), banks.
+
+**E. Animal review**:
+- [ ] Croc pass 2 (walk scale): hide atlas irregular (not a grid), osteoderm relief, limb skin, head-neck seam, belly/feet mud.
+- [ ] Phenacodus: thigh tube, neck-base bib, coat variation.
+- [ ] Titanoboa up close: scale detail at 0.5 m, head-body join.
+
+**F. Integrations from other labs** (era-appropriate only):
+- [ ] Arachnid lab -> dew-beaded orb web strung between horsetails (orb webs predate the Paleocene).
+- [ ] Slackwater -> underwater pass / lens wet (C), particles (drips, silt, bubbles).
+- [ ] Tree-frog lab -> rain / drip / compliant-leaf modules when built (frog not built yet; M0).
+- [ ] Murmuration feather system -> a small Paleocene bird in the canopy (later; peregrine / starling are not Paleocene).
+- Not taken: hive (honey bees postdate the Paleocene), octopus (marine, parked).
+
+**G. Senses & input**: [ ] procedural ambience (river, canopy drips, insects), footsteps by surface (mud, water, litter), creature sounds; [ ] gamepad + touch; [ ] settings (head bob, FOV, mouse sensitivity).

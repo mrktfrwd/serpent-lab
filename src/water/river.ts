@@ -127,7 +127,26 @@ void main(){
     }
   }
   vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
-  if (!gl_FrontFacing) N = -N;
+  if (!gl_FrontFacing) {
+    // SEEN FROM BELOW (walk mode, head under): Snell's window. Rays within the critical angle (48.6 deg) of the
+    // normal leave the water and show the canopy / sky above, rippled; outside it the surface is a mirror of the dark
+    // tannin water and bed (total internal reflection), with the window rim bright and soft.
+    vec3 up = N;                                  // surface normal pointing up, away from the eye below
+    vec3 rd = normalize(vW - uCamPos);            // eye -> surface, travelling up
+    float c = clamp(dot(rd, up), 0.0, 1.0);
+    float sinT = sqrt(max(0.0, 1.0 - c * c)) * 1.333;
+    float Tw = sinT < 1.0 ? 1.0 - pow(1.0 - c, 5.0) * 0.98 - smoothstep(0.80, 1.0, sinT) * 0.85 : 0.0;   // transmission
+    vec2 wuv = clamp(suv + grad * 0.9, 0.002, 0.998);
+    vec3 above = texture2D(uSceneColor, wuv).rgb;
+    float dAbove = texture2D(uSceneDepth, wuv).r;
+    if (dAbove < 1.0 && linearizeDepth(dAbove) < linearizeDepth(gl_FragCoord.z) + 0.02) above = vec3(0.0);    // nothing in front
+    above = max(above, sw_sky(normalize(vec3(rd.x, max(rd.y, 0.05), rd.z))) * 0.35);
+    vec3 tir = mix(vec3(0.010, 0.012, 0.006), vec3(0.050, 0.036, 0.012), 0.5 + 0.5 * grad.x * 8.0) * (0.55 + 0.45 * uSunAmt);
+    vec3 col = mix(tir, above * 0.92, clamp(Tw, 0.0, 1.0));
+    col += vec3(0.10, 0.09, 0.06) * smoothstep(0.86, 1.0, sinT) * step(sinT, 1.02) * (0.5 + 0.5 * uSunAmt);   // window rim
+    gl_FragColor = vec4(col, 1.0);
+    return;
+  }
 
   float dSurf = linearizeDepth(gl_FragCoord.z);
   float dBg0 = linearizeDepth(texture2D(uSceneDepth, suv).r);
