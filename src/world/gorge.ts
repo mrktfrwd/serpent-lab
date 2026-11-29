@@ -5,7 +5,7 @@
  *   - Glossy wet decaying leaf litter & forest twigs scattered around the E1 mud constriction clearing
  *   - Rich dark understory framing behind C1 macro skull + mossy foreground boulder haul for D1
  */
-import { DataTexture, LinearFilter,
+import { Euler, DataTexture, LinearFilter,
   AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
   InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, Ray, ShaderMaterial, Vector3,
 } from 'three';
@@ -405,6 +405,58 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     }
   });
   root.add(cGltf.scene);
+
+  // 2a. Hero cypress crown (walk mode looked up at bare stubs): drooping feathery needle sprays (bald-cypress
+  // foliage) on the outer halves of the four upper boughs, the trunk top, and above the far end of the river bough and
+  // its fork (clear of the coil zone). Same needle-spray card shader as the forest conifers; no cast shadow (card
+  // shadows read as rectangles), the canopy dapple carries the light.
+  {
+    const toW = (x: number, y: number, z: number) => new Vector3(x, y, z).add(cypressPos);
+    const limbs: Vector3[][] = [
+      [toW(-0.1, 4.6, 0.1), toW(-2.4, 6.2, 1.5), toW(-4.8, 8.1, 2.9)],
+      [toW(0, 6.4, -0.05), toW(2.6, 8.2, -1.8), toW(5.4, 10.1, -3.4)],
+      [toW(-0.3, 8.2, 0.1), toW(-3.1, 10.4, -1.6), toW(-5.8, 12.2, -3.2)],
+      [toW(-0.2, 7.2, 0.1), toW(1.6, 9.4, 2.8), toW(3.2, 11.4, 5.2)],
+      [toW(-0.38, 9.2, 0.1), toW(-0.5, 11.6, 0.0), toW(-0.55, 13.8, -0.08)],
+      [toW(7.8, 4.45, 0.25), toW(9.4, 5.55, -0.45)],
+      [toW(9.35, 4.45, 1.45), toW(10.95, 5.65, 1.75)],
+    ];
+    const pts: { p: Vector3; s: number }[] = [];
+    limbs.forEach((L, li) => {
+      const n = L.length === 2 ? 3 : 5;
+      for (let k = 0; k < n; k++) {
+        const t = (L.length === 2 ? 0.3 : 0.45) + (k / (n - 1)) * (L.length === 2 ? 0.7 : 0.55);
+        // quadratic bezier-ish along the control points
+        const a = L[0], b = L[1], c = L[L.length - 1];
+        const q = L.length === 2 ? a.clone().lerp(b, t) : a.clone().multiplyScalar((1 - t) ** 2).addScaledVector(b, 2 * (1 - t) * t).addScaledVector(c, t * t);
+        pts.push({ p: q.add(new Vector3(0, li >= 5 ? 0.9 : 0.35, 0)), s: li === 4 ? 1.35 : 1.0 });
+      }
+    });
+    const cardGeo = new PlaneGeometry(2.2, 2.2, 2, 2);
+    cardGeo.rotateX(-Math.PI / 2);
+    const crownMat = floraMaterial([0.085, 0.140, 0.052], 'conifer');
+    const mats: Matrix4[] = [];
+    const qq = new Quaternion(), e = new Euler(), cp = new Vector3(), cs = new Vector3();
+    pts.forEach((c, ci) => {
+      for (let k = 0; k < 9; k++) {
+        const h = (m: number) => hash2(ci * 17 + k, m);
+        const r = 0.35 + h(1.1) * 1.1 * c.s;
+        const a = h(2.3) * Math.PI * 2;
+        cp.set(c.p.x + Math.cos(a) * r, c.p.y + (h(3.7) - 0.6) * 0.9, c.p.z + Math.sin(a) * r);
+        // sprays droop outward from the limb (bald-cypress habit)
+        e.set((h(4.1) - 0.5) * 0.7 + Math.sin(a) * 0.35, h(5.3) * Math.PI * 2, (h(6.7) - 0.5) * 0.7 - Math.cos(a) * 0.35);
+        qq.setFromEuler(e);
+        const sz = (0.6 + h(7.9) * 0.7) * c.s;
+        cs.set(sz, sz, sz);
+        mats.push(new Matrix4().compose(cp, qq, cs));
+      }
+    });
+    const crown = new InstancedMesh(cardGeo, crownMat, mats.length);
+    mats.forEach((m, i) => crown.setMatrixAt(i, m));
+    crown.receiveShadow = true;
+    crown.name = 'CypressCrown';
+    root.add(crown);
+  }
 
   const rawPath = await (await fetch(new URL('models/cypress_path.json', document.baseURI).href)).json() as {
     trunk: { p: [number, number, number]; r: number }[];
