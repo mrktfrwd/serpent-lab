@@ -41,7 +41,10 @@ Built with **TypeScript + Three.js (`0.181`) + WebGL2 + Vite 7 + Blender 4.2** �
 
 ### Walk Mode (street view, human scale)
 Press **`V`** (or *Walk the Gorge* in the rail, or open `http://localhost:5210/?walk`) to stand in the gorge at 1.65 m eye height while the scenario keeps running: walk up to the coiled *Titanoboa*, crouch beside the hunt, wade the shallows.
-- **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`C`** crouch (creature eye level) · **Scroll** lens 20–75° · **`F`** strike · **`Esc`** release mouse · **`V`** back to the orbit camera
+- **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`C`** crouch (creature eye level) · **`Q`** duck your head under the water · **Scroll** lens 20–75° · **`M`** sound · **`F`** strike · **`Esc`** release mouse · **`V`** back to the orbit camera
+- **Gamepad**: left stick move, right stick look, L3 run, B crouch, A duck, LB / RB lens, Start toggles walk mode · **Touch**: left of the screen is a stick, drag the right to look
+- A game trail is worn into the ground from the bank spawn through the E1 clearing, downstream past the cypress, across the shoal ford and up the right bank. Plants part around you, the shallows ring and splash, and under the surface you see the submerged coils through tannin murk and Snell's window
+- Sound is procedural (WebAudio): the river near you, canopy wind, insects, drips, footsteps by surface, muffled under water; it starts on your first click
 - The body collides with the cypress, log, boulders, trunks and the live creatures; the deep channel stops you, the shallows slow you and every footfall rings the GPU wake; the lens autofocuses on what you look at.
 
 ![Walk mode](artifacts/lab/walk_v1.jpg)

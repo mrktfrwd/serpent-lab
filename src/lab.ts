@@ -428,9 +428,11 @@ function seekToTime(targetSec: number) {
 const camFocus = new Vector3();
 const _c3 = new Vector3();
 let walkFocusTarget = 6;
+let gpStartWas = false;
 /** Dynamically fit the 2048x2048 directional shadow frustum to the hero focus -> sub-cm macro shadows in C1, 3x sharper coils in E1/B1! */
 function updateHeroShadow() {
-  const half = walker.active ? 12 : Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
+  // walk mode: +-22 m around a point 10 m ahead (a +-12 m frustum left a hard sunlit band past its edge, read as pale bars)
+  const half = walker.active ? 22 : Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
   const sc = sun.shadow.camera;
   if (Math.abs(sc.right - half) > 0.05) {
     sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
@@ -453,11 +455,17 @@ function drawFrame(dt: number) {
     _phenT.set(phen.root.x, phen.rootY - 0.05, phen.root.z);
     orbit.target.lerp(_phenT, Math.min(1, dt * 3.5));
   }
+  // gamepad: Start toggles walk mode; sticks drive the walker
+  const gp = Array.from(navigator.getGamepads?.() ?? []).find((g) => g && g.connected && g.mapping === 'standard');
+  const startDown = !!gp?.buttons[9]?.pressed;
+  if (startDown && !gpStartWas) setWalk(!walker.active);
+  gpStartWas = startDown;
   if (walker.active) {
+    if (!walker.pollGamepad(dt) && touch.stick < 0) { walker.analog.f = walker.analog.s = walker.analog.lookX = walker.analog.lookY = 0; }
     walker.update(dt);
     walker.dir(_wDir);
     camera.position.copy(walker.eye);
-    camFocus.copy(walker.eye).addScaledVector(_wDir, 7);   // shadow frustum centred a few metres ahead
+    camFocus.copy(walker.eye).addScaledVector(_c3.set(_wDir.x, 0, _wDir.z).normalize(), 10);   // shadow frustum centred ahead
     camera.lookAt(_c3.copy(walker.eye).add(_wDir));
     camera.fov = walker.fov;
     camera.updateProjectionMatrix();
@@ -537,7 +545,15 @@ const _phenT = new Vector3();
 const ndc = new Vector2();
 let dragBtn = -1, lastX = 0, lastY = 0;
 
+// touch in walk mode: left 40 % of the screen is a virtual stick (move), the rest drags the view
+const touch = { stick: -1, sx: 0, sy: 0, look: -1, lx: 0, ly: 0 };
+function touchDown(e: PointerEvent) {
+  if (e.clientX < innerWidth * 0.4 && touch.stick < 0) { touch.stick = e.pointerId; touch.sx = e.clientX; touch.sy = e.clientY; }
+  else if (touch.look < 0) { touch.look = e.pointerId; touch.lx = e.clientX; touch.ly = e.clientY; }
+  canvas.setPointerCapture(e.pointerId);
+}
 canvas.addEventListener('pointerdown', (e) => {
+  if (walker.active && e.pointerType === 'touch') { touchDown(e); return; }
   if (walker.active) {
     if (!TEST && e.button === 0 && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
     dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
@@ -556,12 +572,26 @@ canvas.addEventListener('pointerdown', (e) => {
   dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener('pointerup', (e) => { dragBtn = -1; canvas.releasePointerCapture(e.pointerId); });
+canvas.addEventListener('pointerup', (e) => {
+  if (e.pointerId === touch.stick) { touch.stick = -1; walker.analog.f = walker.analog.s = 0; walker.analog.run = false; }
+  if (e.pointerId === touch.look) touch.look = -1;
+  dragBtn = -1; canvas.releasePointerCapture(e.pointerId);
+});
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('mousemove', (e) => {
   if (walker.active && document.pointerLockElement === canvas) walker.look(e.movementX, e.movementY);
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (walker.active && e.pointerType === 'touch') {
+    if (e.pointerId === touch.stick) {
+      walker.analog.s = Math.max(-1, Math.min(1, (e.clientX - touch.sx) / 70));
+      walker.analog.f = Math.max(-1, Math.min(1, -(e.clientY - touch.sy) / 70));
+      walker.analog.run = Math.hypot(e.clientX - touch.sx, e.clientY - touch.sy) > 120;
+    } else if (e.pointerId === touch.look) {
+      walker.look(-(e.clientX - touch.lx) * 1.4, -(e.clientY - touch.ly) * 1.4); touch.lx = e.clientX; touch.ly = e.clientY;
+    }
+    return;
+  }
   if (walker.active) {
     if (document.pointerLockElement !== canvas && dragBtn >= 0) { walker.look(-(e.clientX - lastX) * 1.6, -(e.clientY - lastY) * 1.6); lastX = e.clientX; lastY = e.clientY; }
     return;
@@ -786,14 +816,14 @@ $('#btn-snap-png').addEventListener('click', () => {
 /** Default viewpoint: left bank above the E1 clearing, looking across to the cypress and the river. */
 const WALK_SPAWN = { x: -9.2, z: 8.8, look: new Vector3(-4.2, 0.6, 1.2) };
 let walkHintT = 0;
-function setWalk(on: boolean) {
+function setWalk(on: boolean, atSpawn = false) {
   if (on === walker.active) return;
   if (on) {
     // street view from where the orbit camera stood (if that is a legal place to stand), else the bank spawn
     const cp = camera.position;
     let x = cp.x, z = cp.z, yaw: number, pitch = 0;
     _wDir.subVectors(camFocus, cp);
-    if (walker.canStand(x, z) && _wDir.lengthSq() > 1e-6) {
+    if (!atSpawn && walker.canStand(x, z) && walker.w_depthAt(x, z) < 0.1 && _wDir.lengthSq() > 1e-6) {
       yaw = Math.atan2(-_wDir.x, -_wDir.z);
       pitch = Math.max(-0.5, Math.min(0.4, Math.atan2(_wDir.y, Math.hypot(_wDir.x, _wDir.z)) * 0.5));
     } else {
@@ -878,7 +908,7 @@ for (const sc of (Q.has('nowarm') ? [] : ['prey_constriction', 'ambush_hunt', 'p
   drawFrame(1 / 60);
 }
 applyScenario('bough_coil', true);
-if (Q.has('walk')) setWalk(true);
+if (Q.has('walk')) setWalk(true, true);
 
 let last = performance.now();
 function loop(now: number) {

@@ -75,6 +75,8 @@ export const WORLD = {
   uTime: { value: 0 } as IUniform<number>,
   uSunDir: { value: new Vector3(0.56, 0.44, -0.70).normalize() } as IUniform<Vector3>,
   uSunAmt: { value: 0.90 } as IUniform<number>,
+  /** worn game-trail mask over the 84 m terrain (R: trodden 0..1) */
+  tTrail: { value: null } as IUniform<Texture | null>,
   /** walk mode: walker feet (xyz) + 1 when walking -> plants bend away from the body */
   uWalker: { value: new Vector4(0, -100, 0, 0) } as IUniform<Vector4>,
 };
@@ -88,13 +90,18 @@ float sw_canopyGobo(vec3 wp, vec3 sunDir, float t) {
   float n1 = sw_n2((proj + sway) * 0.24);
   float n2 = sw_n2((proj - sway * 0.6) * 0.58 + 7.3);
   float dapple = smoothstep(0.24, 0.78, n1 * 0.62 + n2 * 0.38);
-  return mix(0.54, 1.18, dapple);
+  // canopy cover: the river corridor is an open gap (the presets' light, unchanged); under the closed forest canopy
+  // direct sun reaches the floor only in sparse sunflecks (walk mode found the forest floor lit like a clearing)
+  float rcx = 1.65 * sin(wp.z * 0.085) + 0.65 * cos(wp.z * 0.045);
+  float cover = smoothstep(6.5, 11.5, abs(wp.x - rcx));
+  float fleck = smoothstep(0.58, 0.84, n1 * 0.55 + n2 * 0.45);
+  return mix(mix(0.54, 1.18, dapple), mix(0.10, 1.05, fleck), cover);
 }
 `;
 
 const COMMON_PARS = /* glsl */ `
 uniform float uWaterY, uTime, uSunAmt; uniform vec3 uSunDir;
-uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft;
+uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft, tTrail;
 uniform float uScan;
 varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;
 #ifndef SW_NOISE
@@ -103,7 +110,7 @@ ${NOISE_GLSL}
 #endif
 ${CANOPY_GOBO_GLSL}
 vec3 sw_nW = vec3(0.0), sw_emissive = vec3(0.0);
-float sw_specK = 1.0, sw_diffK = 1.0, sw_gobo = 1.0;
+float sw_specK = 1.0, sw_diffK = 1.0, sw_gobo = 1.0, sw_dspecK = 1.0;
 
 vec3 sw_tri(sampler2D tC, sampler2D tN, vec3 p, vec3 n, float k, float nk, out vec3 nW){
   vec3 w = pow(abs(n), vec3(5.0)); w /= max(w.x + w.y + w.z, 1e-4);
@@ -164,7 +171,7 @@ function inject(m: MeshStandardMaterial, body: string, key: string, vertExtra = 
         if (dot(sw_nW, sw_nW) > 0.1) { normal = normalize((viewMatrix * vec4(sw_nW, 0.0)).xyz); }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.directDiffuse *= sw_gobo;
-        reflectedLight.directSpecular = min(reflectedLight.directSpecular * sw_gobo, vec3(1.15));
+        reflectedLight.directSpecular = min(reflectedLight.directSpecular * sw_gobo * sw_dspecK, vec3(1.15));
         reflectedLight.indirectDiffuse *= sw_diffK; reflectedLight.indirectSpecular *= sw_specK;`);
   };
   m.customProgramCacheKey = () => key;
@@ -207,6 +214,16 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     vec3 oliveMoss = mix(vec3(0.048, 0.078, 0.026), vec3(0.105, 0.148, 0.048), micro) * (0.80 + 0.32 * sMud.g);
 
     vec3 col = mix(wetMud, riverBed, sub);
+    // worn game trail (walk mode): compacted bare earth, no moss, a ragged edge; wet where it runs into the water
+    float trail = 0.0;
+    {
+      vec2 tuv = (p.xz + 42.0) / 84.0;
+      float tr = texture2D(tTrail, tuv).r;
+      trail = smoothstep(0.25, 0.75, tr + (sw_fbm(p.xz * 3.1) - 0.5) * 0.45) * (1.0 - sub);
+    }
+    moss *= 1.0 - trail;
+    vec3 trodden = mix(vec3(0.060, 0.044, 0.028), vec3(0.092, 0.070, 0.046), micro) * (0.85 + 0.3 * sMud.r);
+    col = mix(col, trodden * mix(1.0, 0.6, wet), trail * 0.85);
     col = mix(col, oliveMoss, moss * (1.0 - wet * 0.68));
     col *= mix(1.0, 0.42, max(wet, puddle * 0.85) * (1.0 - sub * 0.45));
     if (sub > 0.02) {
@@ -224,9 +241,11 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     // every wet bank and the E1 mud read as pale dry sand)
     vec3 sw_Rv = reflect(-normalize(cameraPosition - p), sw_nW);
     sw_specK *= mix(0.12, 1.0, smoothstep(0.12, 0.72, sw_Rv.y));   // sky only above ~40 deg in a forest clearing
+    // the sun glint on wet mud / puddles: a soft sheen, not a blown white patch (wet mud is rough at the mm scale)
+    sw_dspecK = mix(1.0, 0.32, max(wet, puddle));
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-gorge-terrain-v7');
+  `, 'sl-gorge-terrain-v9');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */

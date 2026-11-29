@@ -62,3 +62,20 @@ function trailXAt(z: number): number {
   }
   return best;
 }
+
+/**
+ * Walk mode: the walker's loop, worn into the ground as a game trail you can follow without markers. The Phenacodus
+ * lines plus: the bank spawn down into the E1 clearing, a ford across the shoal (z ~ 8, wading depth), and a path up
+ * the right bank past the D1 haul-out boulders and back.
+ */
+export const WALK_TRAIL: [number, number][][] = [
+  [[-9.2, 8.8], [-8.6, 7.6], [-7.6, 6.4], [-6.5, 5.3], [-5.75, 4.8]],
+  [[-5.6, 5.6], [-4.6, 7.0], [-3.2, 7.9], [-1.6, 8.3], [0.2, 8.4], [2.0, 8.2], [3.6, 8.6], [5.4, 9.2], [7.2, 9.4]],
+  [[7.2, 9.4], [7.8, 7.0], [7.6, 4.6], [7.0, 2.2], [6.8, -0.4], [7.4, -3.2], [7.8, -6.4], [7.2, -9.6], [6.2, -12.6]],
+];
+
+export function distToAnyTrail(x: number, z: number): number {
+  let d = distToTrail(x, z);
+  for (const L of WALK_TRAIL) for (let i = 1; i < L.length; i++) d = Math.min(d, segDist(x, z, L[i - 1][0], L[i - 1][1], L[i][0], L[i][1]));
+  return d;
+}

@@ -96,6 +96,9 @@ export class Walker {
     this.updateEye(0);
   }
 
+  /** water depth at (x, z) */
+  w_depthAt(x: number, z: number) { return Math.max(0, this.w.waterY(x, z) - this.ground(x, z)); }
+
   /** Is (x, z) a legal place to stand (dry or shallow, inside the set, clear of solids)? */
   canStand(x: number, z: number) {
     if (x < BOUNDS.x0 || x > BOUNDS.x1 || z < BOUNDS.z0 || z > BOUNDS.z1) return false;
@@ -123,6 +126,27 @@ export class Walker {
   }
   zoom(deltaY: number) { this.fov = clamp(this.fov * Math.exp(deltaY * 0.001), 20, 75); }
 
+  /** analogue input (gamepad sticks / touch joystick), merged with the keys each frame */
+  readonly analog = { f: 0, s: 0, lookX: 0, lookY: 0, run: false, crouch: false, duck: false };
+
+  /** poll a standard-mapping gamepad: left stick move, right stick look, L3 run, B crouch, A duck, LB/RB lens */
+  pollGamepad(dt: number) {
+    const pads = navigator.getGamepads?.() ?? [];
+    const gp = Array.from(pads).find((g) => g && g.connected && g.mapping === 'standard');
+    if (!gp) return false;
+    const dz = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86);
+    this.analog.s = dz(gp.axes[0]); this.analog.f = -dz(gp.axes[1]);
+    // right stick: rate look, eased (dz^2 keeps fine aim), ~150 deg/s at full deflection
+    const rx = dz(gp.axes[2]), ry = dz(gp.axes[3]);
+    this.analog.lookX = Math.sign(rx) * rx * rx; this.analog.lookY = Math.sign(ry) * ry * ry;
+    this.analog.run = !!gp.buttons[10]?.pressed;
+    this.analog.crouch = !!gp.buttons[1]?.pressed;
+    this.analog.duck = !!gp.buttons[0]?.pressed;
+    if (gp.buttons[4]?.pressed) this.fov = clamp(this.fov * Math.exp(dt * 0.9), 20, 75);
+    if (gp.buttons[5]?.pressed) this.fov = clamp(this.fov * Math.exp(-dt * 0.9), 20, 75);
+    return true;
+  }
+
   // ------------------------------------------------------------------ physics
   private ground(x: number, z: number) {
     const g = this.w.gorge;
@@ -132,6 +156,19 @@ export class Walker {
   update(dt: number) {
     dt = Math.min(dt, 0.05);
     this.blocked = 0;
+    // analogue look (gamepad right stick / touch) at a rate, keys + analogue moves merged
+    const lk = 2.6 * (this.fov / 58);
+    this.yaw -= this.analog.lookX * lk * dt;
+    this.pitch = clamp(this.pitch - this.analog.lookY * lk * dt, -1.35, 1.35);
+    const keyIn = this.input;
+    const inp = { f: clamp(keyIn.f + this.analog.f, -1, 1), s: clamp(keyIn.s + this.analog.s, -1, 1),
+      run: keyIn.run || this.analog.run, crouch: keyIn.crouch || this.analog.crouch, duck: keyIn.duck || this.analog.duck };
+    const saved = this.input; this.input = inp;
+    this.step(dt);
+    this.input = saved;
+  }
+
+  private step(dt: number) {
     this.crouch += ((this.input.crouch ? 1 : 0) - this.crouch) * Math.min(1, dt * 8);
     // wading: slower with depth (water drag ~ depth), no running in the river
     this.depth = Math.max(0, this.w.waterY(this.feet.x, this.feet.z) - this.feet.y);

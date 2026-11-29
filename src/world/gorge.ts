@@ -5,7 +5,7 @@
  *   - Glossy wet decaying leaf litter & forest twigs scattered around the E1 mud constriction clearing
  *   - Rich dark understory framing behind C1 macro skull + mossy foreground boulder haul for D1
  */
-import {
+import { DataTexture, LinearFilter,
   AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
   InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, Ray, ShaderMaterial, Vector3,
 } from 'three';
@@ -16,7 +16,7 @@ import {
   boulderMaterial, cypressBarkMaterial, fallenLogMaterial, floraMaterial, fungiMaterial, gorgeTerrainMaterial, WORLD,
 } from './materials';
 import { riverCenterX, RIVER_HALF_WIDTH } from '../water/river';
-import { distToTrail, trailBlocks } from './trails';
+import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
 
 export interface Occluder { x: number; z: number; r: number; y0: number; y1: number }
 export interface SpineNode { p: Vector3; r: number }
@@ -360,6 +360,20 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   const occluders: Occluder[] = [];
   occluders.push({ x: -5.6, z: -1.8, r: 1.5, y0: -1, y1: 30 }); // hero cypress trunk + buttresses
 
+  // 0. Worn game-trail mask (walk mode): 512^2 over the 84 m terrain, 1 on the trail centre line -> 0 by ~0.9 m
+  {
+    const N = 512, data = new Uint8Array(N * N * 4);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = -42 + (i + 0.5) / N * 84, z = -42 + (j + 0.5) / N * 84;
+      const d = distToAnyTrail(x, z);
+      const v = d < 1.2 ? Math.max(0, Math.min(1, 1 - (d - 0.25) / 0.7)) : 0;
+      data[(j * N + i) * 4] = Math.round(v * 255);
+    }
+    const tex = new DataTexture(data, N, N);
+    tex.magFilter = LinearFilter; tex.minFilter = LinearFilter; tex.needsUpdate = true;
+    WORLD.tTrail.value = tex;
+  }
+
   // 1. Continuous river gorge terrain mesh
   const terrainGeo = new PlaneGeometry(84, 84, 128, 128);
   terrainGeo.rotateX(-Math.PI / 2);
@@ -575,6 +589,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const ly = gorgeHeightAt(lx, lz);
       if (ly < 0.12) continue;                                   // not in the river / wet margin
       if (Math.hypot(lx + 5.7, lz - 4.3) < 5.2) continue;        // the E1 clearing has its own
+      if (distToAnyTrail(lx, lz) < 0.55 && hash2(i, 221.7) > 0.12) continue;   // trodden: little litter on the path
       const e = 0.2;
       nrm.set(gorgeHeightAt(lx - e, lz) - gorgeHeightAt(lx + e, lz), 2 * e, gorgeHeightAt(lx, lz - e) - gorgeHeightAt(lx, lz + e)).normalize();
       qa.setFromUnitVectors(up, nrm);
@@ -609,7 +624,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const z = cz + (hash2(cl * 11 + k, 4.7) - 0.5) * 0.95;
       const y = gorgeHeightAt(x, z);
       if (y < 0.01 || y > 2.5) continue;
-      if (trailBlocks(x, z, 0.25)) continue;
+      if (trailBlocks(x, z, 0.25) || distToAnyTrail(x, z) < 0.5) continue;
       const s = 0.72 + hash2(cl * 11 + k, 5.1) * 0.95;
       occluders.push({ x, z, r: 0.12, y0: y, y1: y + 1.2 * s });
       p.set(x, y - 0.05, z);
@@ -640,7 +655,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const y = gorgeHeightAt(x, z);
     if (y < 0.14) continue;
     const s = 0.58 + hash2(i, 17.2) * 1.18;
-    if (trailBlocks(x, z, 1.3 * s)) continue;
+    if (trailBlocks(x, z, 1.3 * s) || distToAnyTrail(x, z) < 0.35 + 0.8 * s) continue;
     occluders.push({ x, z, r: 1.05 * s, y0: y, y1: y + 0.85 * s });
     p.set(x, y - 0.14, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 19.3) * Math.PI * 2);
@@ -792,6 +807,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     bgTrunkMats.push(m);
     bgCanopyMats.push(m);
   }
+  const nRiverTrees = bgTrunkMats.length;
   // 8b. Walk mode: the forest closes all around the walkable set (the presets only ever looked along the river, so the
   // ridges were bare hill against grey sky). Trees stand on the gorge walls and beyond the walk bounds, clear of the
   // river corridor, the cypress, the E1 clearing / hunt bank and the Phenacodus trail.
@@ -829,10 +845,16 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     bgTrunkMats.push(m);
     bgCanopyMats.push(m);
   }
-  const bgTrunks = new InstancedMesh(bgTrunkGeo, barkMat, bgTrunkMats.length);
+  const bgTrunks = new InstancedMesh(bgTrunkGeo, barkMat, nRiverTrees);
   const bgCanopies = new InstancedMesh(bgCanopyGeo, bgCanopyMat, bgCanopyMats.length);
-  bgTrunkMats.forEach((m, i) => { bgTrunks.setMatrixAt(i, m); bgCanopies.setMatrixAt(i, m); });
+  bgTrunkMats.forEach((m, i) => { if (i < nRiverTrees) bgTrunks.setMatrixAt(i, m); bgCanopies.setMatrixAt(i, m); });
   bgTrunks.castShadow = true; bgTrunks.receiveShadow = true;
+  // the walk-mode forest ring receives but does not cast: ~340 straight trunk shadows at this low sun laid the floor in
+  // shade cut by hard-edged lit slots (pale 'dashes'); under a real canopy the light is broken by the crowns (gobo)
+  const ringTrunks = new InstancedMesh(bgTrunkGeo, barkMat, bgTrunkMats.length - nRiverTrees);
+  for (let i = nRiverTrees; i < bgTrunkMats.length; i++) ringTrunks.setMatrixAt(i - nRiverTrees, bgTrunkMats[i]);
+  ringTrunks.receiveShadow = true;
+  root.add(ringTrunks);
   root.add(bgTrunks, bgCanopies);
 
   // 9. Unified BVH collider

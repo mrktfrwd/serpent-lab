@@ -106,31 +106,31 @@ Gate: every view you can walk to holds up at eye level (by eye, side by side wit
 
 **A. Hunt head smoothness** — [x] done (`380ada7`): skull latched on the bite, 9,100 -> <= 36 deg/s through the wrap; verify check added.
 
-**B. Walk path / walkability** — `tools/walk_map.mjs` (BFS with the walker's own rules): 2,000 m2 reachable from the bank spawn, 1.8 m2 cut off (between cypress buttresses), nothing too steep; the river is crossable only at the shoal ford (z ~ 8). Remaining:
-- [ ] Flora that parts around you (horsetails, ferns, tree-fern fronds bend away from the walker instead of the camera passing through cards).
-- [ ] A natural game trail you can read without markers (trodden litter / mud along the Phenacodus route + the ford) so the walk has a line through the set.
+**B. Walk path / walkability** (A: hunt head spin fixed first) — `tools/walk_map.mjs` (BFS with the walker's own rules): 2,000 m2 reachable from the bank spawn, 1.8 m2 cut off (between cypress buttresses), nothing too steep; the river is crossable only at the shoal ford (z ~ 8). Remaining:
+- [x] Flora parts around you: every swaying flora shader pushes stems / fronds away from the walker's body (more toward the tips).
+- [x] A game trail worn into the ground (`WALK_TRAIL` + the Phenacodus lines, baked 512^2 mask): bank spawn -> E1 clearing -> downstream past the cypress, and a ford across the shoal -> up the right bank. Compacted bare earth, no moss, little litter, flora kept off it.
 - [ ] Walk map as a verify check (reachable area / cut-off islands never regress).
 
 **C. In the water** — "how do we look in the water":
-- [ ] Wading: V-wake trailing the legs, splash + drips at each footfall, wet-bank darkening where you stepped.
-- [ ] Head under the surface (crouch in the shallows, or the deep channel edge): waterline split, tea-amber underwater murk, caustics on the bed, the submerged coil seen from below the surface (Slackwater's underwater pass, ported). Lens droplets for a second after surfacing.
+- [x] Wading: continuous V-wake rings every ~12 cm, splash at each footfall, the 44 m wake field scrolls with you. (Open: wet footprints on the bank.)
+- [x] **Q ducks your head under** (water deeper than ~0.45 m): tannin murk (~2 m visibility), drifting silt motes, Snell's window when you look up (the forest through a rippled disc; total internal reflection outside it), the submerged coil overhead; out-of-focus lens droplets that slide and dry for ~2 s after surfacing.
 
 **D. Environment realism pass** (untouched since M1 at walk scale):
-- [ ] Canopy: conifer crowns are flat card blotches from below; layered crowns, light through gaps, falling particles / drips from the canopy.
-- [ ] Ground cover at the feet: leaf litter geometry, seedlings, mosses, small ferns along banks; mud footprints.
+- [x] Canopy: conifer cards are now radiating needle sprays with herringbone shoots and needle-scale shading (alpha-to-coverage), crowns lifted above head height; the forest floor is in canopy shade with sparse sunflecks (cover-dependent gobo), the river corridor keeps its open-gap light (presets unchanged). The ring trunks no longer cast straight shadows (they laid hard lit 'dashes' on the floor). Open: falling particles / drips from the canopy, the hero cypress's bare upper limbs (no crown).
+- [x] Ground cover: ~14,500 litter leaves in drifts over the forest floor, lying on the slope. Open: seedlings, footprints.
 - [ ] Light: shafts through the canopy reaching the floor, mist layered by height, wet sheen after drips.
-- [ ] River: surface detail at 1-3 m (flow lines, foam, floating debris), banks.
+- [x] Boulders: welded smooth normals + finer subdivision (the flat-shaded icosahedra read as low-poly CG): water-rounded basalt. Wet mud / puddles: horizon-occluded reflections and a damped sun glint (were white at eye level). Open: river flow lines / floating debris at 1-3 m, a less straight waterline.
 
 **E. Animal review**:
-- [ ] Croc pass 2 (walk scale): hide atlas irregular (not a grid), osteoderm relief, limb skin, head-neck seam, belly/feet mud.
+- [x] Croc hide: domain-warped scale lattices (no graph paper), per-scale height / tone, wear; limb scales ~2 cm, bold grooves. Open: osteoderm geometry, head-neck seam, feet (blunt pads).
 - [ ] Phenacodus: thigh tube, neck-base bib, coat variation.
 - [ ] Titanoboa up close: scale detail at 0.5 m, head-body join.
 
 **F. Integrations from other labs** (era-appropriate only):
-- [ ] Arachnid lab -> dew-beaded orb web strung between horsetails (orb webs predate the Paleocene).
-- [ ] Slackwater -> underwater pass / lens wet (C), particles (drips, silt, bubbles).
+- [x] Arachnid lab -> dew-beaded orb webs (silk ribbons with sun glints + ball-lens dew, breeze sway) hung between real horsetail stems at the edge of stands (`src/world/orb_web.ts`).
+- [x] Slackwater's idea of the underwater pass and lens water (C), re-done in this renderer (its composite already had the waterline split).
 - [ ] Tree-frog lab -> rain / drip / compliant-leaf modules when built (frog not built yet; M0).
 - [ ] Murmuration feather system -> a small Paleocene bird in the canopy (later; peregrine / starling are not Paleocene).
 - Not taken: hive (honey bees postdate the Paleocene), octopus (marine, parked).
 
-**G. Senses & input**: [ ] procedural ambience (river, canopy drips, insects), footsteps by surface (mud, water, litter), creature sounds; [ ] gamepad + touch; [ ] settings (head bob, FOV, mouse sensitivity).
+**G. Senses & input**: [x] procedural WebAudio soundscape (`src/audio.ts`, no samples): HRTF river at the nearest water + shoal riffle, canopy wind, insects, canopy drips, footsteps by surface, wading drag, everything muffled under water, croc hiss, snake scale rasp; first gesture starts it, M mutes. **Not heard by me** (headless): needs Joe's ears for the mix. [x] Gamepad (left stick move, right stick look, L3 run, B crouch, A duck, LB/RB lens, Start = walk) and touch (left 40 % virtual stick, right side look), touch tested via CDP. [ ] Settings panel (head bob, sensitivity).
