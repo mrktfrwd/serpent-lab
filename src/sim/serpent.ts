@@ -90,6 +90,8 @@ const _c = new Vector3();
 const _d = new Vector3();
 const _e = new Vector3();
 const _f = new Vector3();
+const _g = new Vector3();
+const _h = new Vector3();
 const _up = new Vector3(0, 1, 0);
 const _xAxis = new Vector3(1, 0, 0);
 const _q = new Quaternion();
@@ -245,6 +247,7 @@ export class Titanoboa {
   readonly root = new Group();
   readonly bodyMesh: Mesh;
   readonly headGroup = new Group();
+  private headQInit = false;
   readonly drips = new WaterDrips(88);
   readonly trails = new MudTrails(220);
   readonly splashes = new SplashSystem(220);
@@ -914,6 +917,7 @@ export class Titanoboa {
     this.huntStrikeT = Infinity;
     this.coilSlip = false;
     this.wrapD.fill(NaN);
+    this.headQInit = false;
     this.strikeFrom = [];
     this.strikePath = null;
     this.huntSqueezeTrig = false;
@@ -1219,7 +1223,10 @@ export class Titanoboa {
 
     // 3. 8-Iteration Interleaved XPBD Projection + Hydrostatic Soft-Tissue Squish Accumulation
     this.squishAmt.fill(0);
-    const pinIdx = this.scenario === 'bough_coil' ? 14 : (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 1.0) ? 12 : -1);
+    // hunt: once the jaws close the BITE is the anchor (pinning joint 12 dragged the head ~0.2 m per frame around the
+    // croc as the coils were thrown)
+    const pinIdx = this.scenario === 'bough_coil' ? 14 : this.scenario === 'prey_constriction' ? 12
+      : (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 0.35) ? 0 : -1;
     for (let it = 0; it < 8; it++) {
       this.enforceLength(it % 2 === 0, pinIdx);
       this.enforceBendLimit(0.52);
@@ -1249,6 +1256,14 @@ export class Titanoboa {
         this.moveAroundCroc(i, _e, clamp(this.cinchK * dt, 0, 0.2));
       }
       for (let k = 0; k < 2; k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
+    }
+
+    // 3c. Hunt bite: the head is re-seated on the bite after the solve (self-collision with passing loops nudged it up
+    // to 0.24 m off, a visible head jitter), the body follows from it
+    if (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 0.35) {
+      this.sampleConstrictWorld(0, _e);
+      this.pos[0].lerp(_e, t >= this.huntStrikeT + 0.6 ? 1 : 0.5);
+      this.enforceLength(true, 0);
     }
 
     // 4. Exact physics invariant metrics
@@ -1486,10 +1501,16 @@ export class Titanoboa {
         this.strikePath = { pts, arcs, lunge };
       }
       const sp = this.strikePath!;
+      // the bite point rides on the recoiling croc: the path's head end follows it live (a frozen path left the head
+      // ~0.25 m off the bite at the end of the strike, and the wrap then snapped it there in one frame)
+      this.sampleConstrictWorld(0, _f);
+      _f.sub(sp.pts[0]);
       for (let i = 0; i < N; i++) {
         // fast ballistic advance (~160 ms snap), body following along the same path
         const adv = sp.lunge * smoothstep(0.0, 0.35, ts);
-        this.sampleArcCurve(sp.pts, sp.arcs, this.arcM[i] + sp.lunge - adv, target);
+        const pa = this.arcM[i] + sp.lunge - adv;
+        this.sampleArcCurve(sp.pts, sp.arcs, pa, target);
+        target.addScaledVector(_f, clamp(1 - pa / Math.max(0.3, sp.lunge), 0, 1));
         this.pos[i].lerp(target, clamp(30.0 * dt, 0, 0.5));
       }
       return 'strike';
@@ -1520,8 +1541,11 @@ export class Titanoboa {
       for (let i = 0; i < N; i++) {
         const a = this.arcM[i];
         this.sampleConstrictWorld(a, _c, loosen);                    // coil spot (loose -> tight)
-        this.sampleArcCurve(sp.pts, sp.arcs, Math.max(1.2, a - feed * 0.8), _d); // trailing spot (strike path)
-        const w = smoothstep(feed - 1.4, feed + 0.1, a);           // 0 = coiled, 1 = still trailing
+        // trailing spot: the joint's own place on the strike path, sliding forward as the body feeds in (continuous with
+        // the end of the strike; a 1.2 m clamp here yanked the head off the bite and stacked the neck on one point)
+        this.sampleArcCurve(sp.pts, sp.arcs, Math.max(0, a - feed * 0.8), _d);
+        // the head holds the bite (its coil spot) through the whole wrap; the neck and body blend off the strike line
+        const w = i === 0 ? 0 : smoothstep(feed - 1.4, feed + 0.1, a);   // 0 = coiled, 1 = still trailing
         if (w <= 0.001) target.copy(_c);
         else if (w >= 0.999) target.copy(_d);
         else {
@@ -1807,7 +1831,9 @@ export class Titanoboa {
         _d.setFromMatrixColumn(this.prey.root.matrixWorld, 1).normalize();
         underPass = _c.subVectors(p, this.prey.torsoCenter).dot(_d) < -0.04;
       }
-      if (preyActive && this.prey && !underPass) {
+      // jaws clamped on the croc's neck: the head is ON the prey, not pushed off it by the hull
+      const clamped = this.scenario === 'ambush_hunt' && i <= 1 && this.time >= this.huntStrikeT + 0.35;
+      if (preyActive && this.prey && !underPass && !clamped) {
         for (let cIdx = 0; cIdx < this.prey.capsules.length; cIdx++) {
           const cap = this.prey.capsules[cIdx];
           closestPointOnSegment(p, cap.a, cap.b, _b);
@@ -2180,7 +2206,8 @@ export class Titanoboa {
     _q3.copy(baseQ).multiply(_q2);
     let chinClear = this.evalChinClearance(this.pos[0], _q3, gape);
 
-    if (gape > 0.02 && chinClear < 0.04) {
+    const clampedOnPrey = this.scenario === 'ambush_hunt' && this.time > this.huntStrikeT + 0.5;
+    if (gape > 0.02 && chinClear < 0.04 && !clampedOnPrey) {   // (the guard steps the pitch: never while biting)
       // Incrementally pitch cranium upward (up to 0.96 * gape) so chin stays cleanly above mossy bark even while paused!
       for (let step = 1; step <= 14; step++) {
         const tryPitch = upPitch + (Math.max(0.05, gape * 0.96 - upPitch)) * (step / 14);
@@ -2195,7 +2222,30 @@ export class Titanoboa {
 
     _q2.setFromAxisAngle(_xAxis, -upPitch);
     this.headGroup.position.copy(this.pos[0]);
-    this.headGroup.quaternion.copy(baseQ).multiply(_q2);
+    // Skull orientation is critically damped (~35 ms): a muscular head never snaps through a whole turn in one frame
+    // when the neck path changes (dt = 0: placement / restore, take the pose exactly)
+    _q3.copy(baseQ).multiply(_q2);
+    // jaws clamped on the croc (hunt wrap / squeeze): the skull is LOCKED to the prey (orientation captured in the
+    // croc's frame when the bite closes); the neck bends behind it while the loops are thrown. Aiming the skull down
+    // the neck instead spun it as the neck swung round the croc.
+    const biting = this.scenario === 'ambush_hunt' && this.time > this.huntStrikeT + 0.35 && this.prey !== null;
+    if (biting) {
+      // the E1 bite pose (board): head lying along the top of the croc's neck, facing the way the coil path leaves the
+      // bite, dorsal side up with the croc. Built from the constriction path in the croc's frame, so it only moves
+      // with the croc; the skull damping below carries it there from the strike in ~0.5 s.
+      this.prey!.root.updateMatrixWorld();
+      this.sampleConstrictWorld(0, _f);
+      this.sampleConstrictWorld(0.3, _g);
+      const bf = _f.sub(_g).normalize();
+      const bu = _g.setFromMatrixColumn(this.prey!.root.matrixWorld, 1).normalize();
+      bu.addScaledVector(bf, -bu.dot(bf)).normalize();
+      const br = _h.crossVectors(bu, bf).normalize();
+      _m4.makeBasis(br, bu, bf);
+      _q3.setFromRotationMatrix(_m4).multiply(_q2);
+    }
+    if (dt > 0 && this.headQInit) this.headGroup.quaternion.slerp(_q3, 1 - Math.exp(-dt / (biting ? 0.3 : 0.035)));
+    else this.headGroup.quaternion.copy(_q3);
+    this.headQInit = true;
 
     SERPENT_UNIFORMS.uHeadWet.value = this.wet[0];
     SERPENT_UNIFORMS.uHeadMud.value = this.mud[0];

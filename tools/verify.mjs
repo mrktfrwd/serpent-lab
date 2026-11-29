@@ -207,6 +207,20 @@ check('serpent/macro_anatomy open-jaw clears mossy bough (zero chin clip)', gape
 const nanPx = await page.evaluate(() => { window.__lab.scenario('ambush_hunt', true); window.__lab.play(5.0); return window.__lab.checkNaN(); });
 check('serpent/no NaN black pixels on ambush strike', nanPx === 0, { blackPx: nanPx });
 
+// Hunt: after the bite the skull stays latched (no spinning / jitter): angular speed and head speed through the wrap
+const head = await page.evaluate(() => {
+  const L = window.__lab, S = window.__serpent; L.scenario('ambush_hunt', true); L.simOnly(2);
+  const Q = S.headGroup.quaternion; let pq = Q.clone(), pp = S.pos[0].clone(), w = 0, v = 0, wt = 0;
+  for (let i = 0; i < 60 * 12; i++) {
+    L.simOnly(1 / 60);
+    const ww = 2 * Math.acos(Math.min(1, Math.abs(pq.dot(Q)))) * 57.2958 * 60, vv = S.pos[0].distanceTo(pp) * 60;
+    if (S.time > S.huntStrikeT + 0.5) { if (ww > w) { w = ww; wt = S.time; } v = Math.max(v, vv); }
+    pq = Q.clone(); pp = S.pos[0].clone();
+  }
+  return { maxDegPerS: Math.round(w), at: +wt.toFixed(2), maxHeadMps: +v.toFixed(2) };
+});
+check('serpent/ambush_hunt skull latched on the bite: no spin or jitter through the wrap (< 600 deg/s, < 2 m/s)', head.maxDegPerS < 600 && head.maxHeadMps < 2, head);
+
 // Walk mode: a body that never passes through the gorge, trunks or creatures; eye height held; the deep channel stops you
 const walk = await page.evaluate(() => {
   const L = window.__lab; const runs = {};
