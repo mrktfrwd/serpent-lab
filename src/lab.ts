@@ -24,6 +24,7 @@ import { DyrosauridPrey } from './sim/dyrosaurid';
 import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
 import { restoreState, snapState } from './sim/state_snap';
 import { Walker } from './walk';
+import { OrbWebs, type WebSpec } from './world/orb_web';
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
@@ -80,6 +81,32 @@ world.add(studioAmb, studioFill);
 const gorge = await buildGorgeArena();
 world.add(gorge.root);
 fx.add(gorge.motes);
+
+// Dew-beaded orb webs (from ARACHNID LAB's silk) hung between real horsetail stems on the banks
+const orbWebs = (() => {
+  const stems = gorge.occluders.filter((o) => o.r > 0.1 && o.r < 0.14 && o.y1 - o.y0 > 0.9);
+  const specs: WebSpec[] = [];
+  for (let i = 0; i < stems.length && specs.length < 7; i++) {
+    const a = stems[(i * 37) % stems.length];
+    if (specs.some((w) => Math.hypot(w.c.x - a.x, w.c.z - a.z) < 5)) continue;
+    const b = stems.find((o) => o !== a && Math.hypot(o.x - a.x, o.z - a.z) > 0.6 && Math.hypot(o.x - a.x, o.z - a.z) < 1.3);
+    if (!b) continue;
+    // only at the edge of a stand: open air on both faces of the web (inside a clump it vanished among the stems)
+    const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, dx = b.x - a.x, dz = b.z - a.z, dl = Math.hypot(dx, dz);
+    const nx = -dz / dl, nz = dx / dl;
+    const blocked = (sgn: number) => stems.some((o) => o !== a && o !== b && Math.hypot(o.x - (mx + nx * sgn * 0.6), o.z - (mz + nz * sgn * 0.6)) < 0.45);
+    if (blocked(1) && blocked(-1)) continue;
+    const face = blocked(1) ? -1 : 1;   // the open face looks out of the stand
+    const ya = gorge.heightAt(a.x, a.z), yb = gorge.heightAt(b.x, b.z);
+    const c = new Vector3((a.x + b.x) / 2, (ya + yb) / 2 + 0.75, (a.z + b.z) / 2);
+    const d = new Vector3(b.x - a.x, 0, b.z - a.z);
+    const span = d.length();
+    specs.push({ c, n: new Vector3(-d.z, 0, d.x).normalize().multiplyScalar(face), r: Math.min(0.34, span * 0.42),
+      anchors: [new Vector3(a.x, ya + 1.05, a.z), new Vector3(b.x, yb + 0.95, b.z), new Vector3(a.x, ya + 0.35, a.z), new Vector3(b.x, yb + 0.45, b.z)] });
+  }
+  return new OrbWebs(specs);
+})();
+fx.add(orbWebs.group);
 
 const river = new River(84, 144);
 water.add(river.mesh);
@@ -809,6 +836,7 @@ function updateTelemetry() {
 function resize() {
   const w = innerWidth, h = innerHeight;
   R.resize(w, h);
+  orbWebs.setResolution(w * Math.min(devicePixelRatio, 2), h * Math.min(devicePixelRatio, 2));
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -905,6 +933,7 @@ const labApi = {
     return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth };
   },
   walkState() { return walker.state(); },
+  webs() { return orbWebs.group.children.length ? (orbWebs as unknown as { centres?: number[][] }).centres ?? [] : []; },
   walkMap(res = 0.25) { return walker.reachMap(WALK_SPAWN.x, WALK_SPAWN.z, res); },
   stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
   /** record-and-step (like the live loop): n frames with back-step history */
