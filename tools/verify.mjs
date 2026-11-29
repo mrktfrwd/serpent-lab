@@ -248,8 +248,20 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
     L.scenario('phenacodus_run', true);
     let finite = true, maxJump = 0;
     let prev = [P.root.x, P.rootY, P.root.z];
+    // skin continuity: largest gap between neighbouring trunk rings (a fold or a limb-wrap jump tears a slit;
+    // before 29 Nov: 0.08-0.13 m at the hip / neck base, a smooth steep rump face is ~0.04 m)
+    let ringGap = 0, ringGapAt = '';
+    const gapScan = () => {
+      const a = P.posAttr.array, R = P.constructor.RING + 1, n = P.nRings;
+      for (let r = 0; r < n - 1; r++) for (let j = 0; j < R; j++) {
+        const i0 = (r * R + j) * 3, i1 = i0 + R * 3;
+        const d = Math.hypot(a[i1] - a[i0], a[i1 + 1] - a[i0 + 1], a[i1 + 2] - a[i0 + 2]);
+        if (d > ringGap) { ringGap = d; ringGapAt = `t${P.time.toFixed(2)} s${(r / (n - 1) * 1.78).toFixed(2)} j${j}`; }
+      }
+    };
     for (let f = 0; f < 60 * 22.5; f++) {
       L.simOnly(1 / 60);
+      if (f % 6 === 0) gapScan();
       const cur = [P.root.x, P.rootY, P.root.z];
       if (!cur.every(Number.isFinite)) finite = false;
       maxJump = Math.max(maxJump, Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]));
@@ -262,11 +274,14 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
       finite, maxJumpPerFrame: +maxJump.toFixed(3), slip: +st.slip.toFixed(4), reach: +st.reach.toFixed(3),
       minClear: +st.minClear.toFixed(3), gallopT: +st.gallopT.toFixed(2), flightFrac: +(st.flight / Math.max(1e-3, st.gallopT)).toFixed(2),
       looped: stages.has('drink'), reachAt: st.reachAt, clearAt: st.clearAt,
+      ringGap: +ringGap.toFixed(3), ringGapAt,
     };
   });
   check('phenacodus/run loop: planted hooves fixed, within reach, clear of the ground, gallop suspension',
     r.finite && r.maxJumpPerFrame < 0.15 && r.slip < 1e-4 && r.reach <= 1.0 && r.minClear > -0.01 && r.gallopT > 1.0
       && r.flightFrac > 0.15 && r.flightFrac < 0.6 && r.looped, r);
+  check('phenacodus/skin continuous: no slit between neighbouring trunk rings (fold / limb-wrap jump < 0.06 m)',
+    r.ringGap < 0.06, { ringGap: r.ringGap, at: r.ringGapAt });
 }
 
 const gapeState = await page.evaluate(() => {

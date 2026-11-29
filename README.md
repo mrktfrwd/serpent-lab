@@ -80,6 +80,9 @@ node tools/capture_reel.mjs artifacts/serpent_showcase.mp4
 # Crocodile feet: walk / constriction close-ups in PBR and clay
 node tools/probe_croc_feet.mjs
 
+# Phenacodus trunk / limb junctions (drink, alert, gallop) in PBR and clay
+node tools/probe_phen_body.mjs artifacts/lab/phen_body_v1.jpg
+
 # Walk mode: scripted street-view frames + numbers, and the real key / mouse path
 node tools/probe_walk.mjs artifacts/probe/walk
 node tools/probe_walk_input.mjs

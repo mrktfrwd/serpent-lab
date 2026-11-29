@@ -64,17 +64,23 @@ const PROF: number[][] = [
   [0.215, 0.066, 0.034, 0.122, 0.1], // jaw angle / deep cheeks
   [0.260, 0.058, 0.034, 0.100, 0.1], // occiput
   [0.320, 0.052, 0.036, 0.086, 0],   // throat latch (slim)
-  [0.400, 0.062, 0.040, 0.108, 0.1],
-  [0.480, 0.088, 0.042, 0.172, 0.3], // neck base, chest begins
-  [0.580, 0.120, 0.046, 0.272, 0.5], // withers / deep keeled chest (floor at the elbow)
-  [0.760, 0.140, 0.052, 0.266, 0.25],// barrel
-  [0.900, 0.128, 0.056, 0.212, 0],
+  [0.400, 0.058, 0.040, 0.094, 0.1],
+  [0.480, 0.082, 0.042, 0.150, 0.3], // neck base, chest begins (slim neck, no bib bulge)
+  [0.580, 0.118, 0.046, 0.250, 0.5], // withers / deep keeled chest (floor at the elbow)
+  [0.760, 0.136, 0.052, 0.240, 0.25],// barrel
+  [0.900, 0.124, 0.056, 0.196, 0],
   [0.980, 0.120, 0.058, 0.188, 0],   // loins (mild tuck)
-  [1.080, 0.142, 0.066, 0.266, 0],   // haunch: thigh mass down to the stifle fold
-  [1.150, 0.126, 0.062, 0.212, 0],   // croup rounds over into the tail
-  [1.200, 0.090, 0.054, 0.125, 0],
-  [1.250, 0.048, 0.040, 0.054, 0],   // tail base (slimmer, as on the board)
-  [1.420, 0.028, 0.024, 0.028, 0],
+  // measured on the live rig: stifle at s ~1.02-1.09, hip joint at s ~1.15-1.23 (0.14 m under the dorsal line).
+  // The haunch / buttock must hold the whole femur, with the ischium carrying the rear outline behind the hip
+  // (the old taper put the hip in the tail base: the thigh poked out behind the rump as a lobe)
+  [1.080, 0.140, 0.066, 0.252, 0],   // flank fold over the stifle
+  [1.150, 0.138, 0.064, 0.262, 0],   // haunch: thigh
+  [1.220, 0.128, 0.060, 0.250, 0],   // hip joint / buttock
+  [1.280, 0.100, 0.054, 0.188, 0],   // point of the buttock (ischium)
+  [1.330, 0.070, 0.046, 0.118, 0],   // rump rounds into the tail (no cut-off rear face)
+  [1.380, 0.046, 0.036, 0.062, 0],
+  [1.420, 0.036, 0.030, 0.038, 0],   // tail base (slimmer, as on the board)
+  [1.500, 0.026, 0.022, 0.026, 0],
   [1.620, 0.017, 0.015, 0.017, 0],
   [1.780, 0.007, 0.006, 0.007, 0],
 ];
@@ -94,10 +100,10 @@ interface LegDef {
 }
 // Straight, parasagittal digitigrade limbs (Phenacodus: keeled distal metapodials keep the swing in the sagittal plane).
 const LEGS: LegDef[] = [
-  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.064, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.068, 0.040, 0.022, 0.016, 0.016] },
-  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.064, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.068, 0.040, 0.022, 0.016, 0.016] },
-  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.066, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.080, 0.046, 0.024, 0.017, 0.016] },
-  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.066, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.080, 0.046, 0.024, 0.017, 0.016] },
+  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.064, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.062, 0.033, 0.018, 0.013, 0.014] },
+  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.064, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.062, 0.033, 0.018, 0.013, 0.014] },
+  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.066, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.072, 0.041, 0.020, 0.014, 0.014] },
+  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.066, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.072, 0.041, 0.020, 0.014, 0.014] },
 ];
 /** standing weight share per leg (front 54.5 % so the mean pitch torque about the root is zero) */
 const SHARE = [0.2725, 0.2725, 0.2275, 0.2275];
@@ -125,7 +131,7 @@ interface Leg {
 }
 
 const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3(), _v = new Vector3();
-const _e = new Vector3(), _f = new Vector3(), _g = new Vector3(), _h = new Vector3(), _n = new Vector3(), _q = new Vector3();
+const _e = new Vector3(), _f = new Vector3(), _g = new Vector3(), _n = new Vector3(), _q = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
 export const PHEN_UNIFORMS = {
@@ -142,30 +148,43 @@ export const PHEN_UNIFORMS = {
 const COAT_GLSL = /* glsl */ `
 vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float wrap) {
   float aD = clamp(abs(c) / max(per * 0.5, 1e-3), 0.0, 1.0);      // 0 dorsal .. 1 belly
-  vec3 back = vec3(0.225, 0.140, 0.074);
-  vec3 stripe = vec3(0.150, 0.090, 0.048);
-  vec3 flank = vec3(0.335, 0.215, 0.115);
-  vec3 cream = vec3(0.640, 0.520, 0.360);
+  // sampled vs board_phenacodus_v0 (P1b / P5a flank ~ sRGB 86,66,46): a less yellow umber than the first pass
+  vec3 back = vec3(0.220, 0.143, 0.094);
+  vec3 stripe = vec3(0.148, 0.093, 0.062);
+  vec3 flank = vec3(0.318, 0.208, 0.136);
+  vec3 cream = vec3(0.620, 0.520, 0.400);
   float n = sw_fbm(vec2(s * 7.0, c * 7.0));
   vec3 col = mix(back, flank, smoothstep(0.12, 0.55, aD + (n - 0.5) * 0.15));
   col = mix(col, stripe, smoothstep(0.07, 0.0, aD) * smoothstep(0.42, 0.6, s) * (1.0 - smoothstep(1.3, 1.5, s)));
   // chevrotain-like pale dapples in broken longitudinal rows on the trunk
   // small spots in longitudinal rows (row = band around the body), each row a little offset, some merged into dashes
-  vec2 q = vec2(s * 26.0, c * 24.0);
+  // board: faint pale dashes in broken longitudinal rows (chevrotain-like), low contrast, longer than wide,
+  // densest on the mid flank and haunch, fading out toward the back line and the belly
+  vec2 q = vec2(s * 17.0, c * 21.0);
   float row = floor(q.y);
   q.x += sw_h21(vec2(row, 2.3)) * 3.0;
   vec2 id = floor(q); vec2 f = fract(q) - 0.5;
   float r = sw_h21(id);
-  vec2 o = vec2(sw_h21(id + 3.1) - 0.5, (sw_h21(id + 7.7) - 0.5) * 0.4);
-  vec2 fd = (f - o * 0.5) * vec2(r > 0.8 ? 0.45 : 1.0, 1.0);   // a few stretched into dashes
-  float spot = smoothstep(0.27, 0.14, length(fd)) * step(0.45, r);
-  float trunk = smoothstep(0.52, 0.62, s) * (1.0 - smoothstep(1.05, 1.18, s)) * smoothstep(0.18, 0.3, aD) * (1.0 - smoothstep(0.62, 0.74, aD));
-  col = mix(col, cream * 0.95, spot * trunk * 0.9);
+  vec2 o = vec2(sw_h21(id + 3.1) - 0.5, (sw_h21(id + 7.7) - 0.5) * 0.35);
+  vec2 fd = (f - o * 0.45) * vec2(r > 0.75 ? 0.55 : 0.95, 2.1);      // dashes along the body
+  float spot = smoothstep(0.30, 0.12, length(fd)) * step(0.52, r);
+  float trunk = smoothstep(0.54, 0.66, s) * (1.0 - smoothstep(1.2, 1.3, s)) * smoothstep(0.16, 0.3, aD) * (1.0 - smoothstep(0.56, 0.7, aD));
+  float fadeN = 0.55 + 0.45 * sw_fbm(vec2(s * 4.0 + 7.0, c * 4.0));      // some rows broken / faded out
+  col = mix(col, mix(flank, cream, 0.6), spot * trunk * fadeN * 0.8);
+  // coat variation (board: not one flat tan): broad patches of shade, a darker saddle and neck crest,
+  // warmer haunch, per-hair-tract streaks along the body
+  float pn = sw_fbm(vec2(s * 2.3 + 11.0, c * 2.6 - 3.0));
+  col *= 0.84 + 0.30 * pn;
+  col = mix(col, stripe, 0.35 * smoothstep(0.3, 0.0, aD) * smoothstep(0.25, 0.45, s) * (1.0 - smoothstep(1.2, 1.4, s)));
+  col *= mix(vec3(1.0), vec3(1.06, 0.98, 0.92), smoothstep(0.95, 1.1, s) * (1.0 - smoothstep(1.28, 1.36, s)));
+  col *= 0.93 + 0.12 * sw_fbm(vec2(s * 3.0, c * 38.0));
   // cream underside, throat and chin; darker muzzle; pale eye ring
   // skin wrapped over the upper arm / thigh shows the flank coat, not the belly cream
   float belly = smoothstep(0.66, 0.84, aD + (n - 0.5) * 0.1) * (1.0 - wrap);
-  col = mix(col, cream, belly * (part < 0.25 ? 1.0 : 0.0));
-  col = mix(col, cream * 0.9, smoothstep(0.55, 0.8, aD) * smoothstep(0.12, 0.2, s) * (1.0 - smoothstep(0.4, 0.5, s)));
+  // full cream on the belly; on the neck only a muted throat (the bright neck underside read as a bib)
+  float neckK = mix(0.35, 1.0, smoothstep(0.52, 0.66, s)) ;
+  col = mix(col, mix(flank, cream, 0.8), belly * neckK * (part < 0.25 ? 1.0 : 0.0));
+  col = mix(col, cream * 0.85, 0.7 * smoothstep(0.6, 0.85, aD) * smoothstep(0.12, 0.2, s) * (1.0 - smoothstep(0.3, 0.4, s)));
   col = mix(col, vec3(0.070, 0.050, 0.035), (1.0 - smoothstep(0.03, 0.09, s)) * (1.0 - belly));
   float eyeR = length(vec2((s - 0.165) / 0.022, (abs(c) - 0.066) / 0.020));
   col = mix(col, cream * 0.8, 0.35 * smoothstep(1.4, 1.0, eyeR) * smoothstep(0.55, 0.9, eyeR) * step(part, 0.25));
@@ -173,7 +192,8 @@ vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float
   col = mix(col, stripe, smoothstep(1.35, 1.75, s) * step(part, 0.25));
   if (part > 0.25 && part < 0.75) {
     vec3 up = mix(flank, back, 0.78) * (0.90 + 0.14 * n);
-    col = mix(up, vec3(0.070, 0.047, 0.030), smoothstep(0.40, 0.62, legU));
+    // board: lower legs a darker grey-brown (sRGB ~93,83,76 in P1b), not black
+    col = mix(up, vec3(0.105, 0.082, 0.068), smoothstep(0.45, 0.66, legU));
   }
   return col;
 }
@@ -782,11 +802,11 @@ export class Phenacodus {
     let neckA = 0.74 - 0.40 * gal - 0.12 * trot - 0.04 * walk - 1.05 * this.headDown + nod - this.pitch * 0.7;
     const headA = -1.18 + 0.56 * gal + 0.22 * trot + 0.08 * walk + 0.18 * this.headDown - nod * 0.7 + 0.05 * Math.sin(t * 0.7);
     // tail: low and curving at rest, streamed out at speed; lags the trunk's vertical motion (inertia)
-    const tailA = -0.72 + 0.52 * gal + 0.30 * trot + 0.08 * walk - this.vy * 0.12 + Math.sin(ph) * 0.07 * gal;
+    const tailA = -0.62 + 0.46 * gal + 0.30 * trot + 0.08 * walk - this.vy * 0.12 + Math.sin(ph) * 0.07 * gal;
     const tailSway = Math.sin(t * 1.3) * 0.1 * (1 - gal) + Math.sin(ph) * 0.12 * (walk + trot) - this.yawRate * 0.22;
     // trunk: hips -> withers; rump a little higher than the withers, loins arched (more when gathered)
     const hipX = -0.36 + 0.04 * this.flex, witX = 0.30;
-    const arch = 0.045 + 0.03 * this.flex;
+    const arch = 0.062 + 0.03 * this.flex;
     const pts: [number, number, number][] = [];
     const tailPts: [number, number, number][] = [];
     // tail tip clear of the ground: lift the whole tail if the tip would drag
@@ -829,7 +849,7 @@ export class Phenacodus {
     pts.push([midN[0], midN[1], 0]);
     pts.push([nb[0], nb[1] + 0.012, 0]);
     pts.push([witX - 0.05, 0.010, 0]);
-    pts.push([(witX + hipX) * 0.5, arch, 0]);
+    pts.push([(witX + hipX) * 0.5 - 0.11, arch, 0]);   // peak over the loins (board: back highest at the loins / croup)
     pts.push([hipX + 0.08, 0.026 + 0.01 * this.flex, 0]);
     pts.push([hipX - 0.03, 0.02, 0]);
     for (const p of tailPts.slice(1)) pts.push(p);
@@ -886,6 +906,7 @@ export class Phenacodus {
 
   private readonly rp: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
   private readonly rf: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
+  private readonly rfS: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
 
   private buildTopology() {
     const pos: number[] = [], col: number[] = [], coat: number[] = [], fur: number[] = [], idx: number[] = [];
@@ -908,7 +929,7 @@ export class Phenacodus {
         const a = j / R;
         pos.push(0, 0, 0);
         const ao = 0.6 + 0.4 * Math.cos(a * Math.PI * 2) * 0.5 + 0.2;
-        const nose = s < 0.03 ? 0.7 : 0;
+        const nose = s < 0.016 ? 0.7 : 0;   // rhinarium only (a 3-ring black disc read as a pig snout)
         col.push(Math.min(1, ao), 0, nose, 1);
         const cSigned = (a <= 0.5 ? a : a - 1) * per;
         coat.push(s, cSigned, per, 0);
@@ -964,15 +985,7 @@ export class Phenacodus {
   private readonly capK = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly capLat = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
 
-  /**
-   * The trunk skin wraps the upper arm / thigh (as in the animal: humerus and femur sit inside the body outline,
-   * the free limb starts at the elbow / stifle). Where the limb capsule pokes through the skin, the skin is pushed
-   * out over it; lower-flank skin close to the capsule is drawn down along it toward the elbow / stifle, which
-   * gives the axillary web and the flank fold instead of a tube meeting a tube.
-   *  sideS: -sin(theta) (+1 = the trunk's left), ct: cos(theta) (+1 dorsal, -1 ventral)
-   */
-  /** signed scaled distance of q outside limb capsule i (< 0 inside); also leaves t in this.capT */
-  private capT = 0;
+  /** signed scaled distance of q outside limb capsule i (< 0 inside) */
   private capOut(i: number, q: Vector3) {
     const d = LEGS[i], J = this.capJ[i], K = this.capK[i], lat = this.capLat[i];
     _e.subVectors(K, J);
@@ -983,64 +996,74 @@ export class Phenacodus {
     // elliptical capsule (narrow side to side, as the limb tube); radius covers the tube's muscle bulge (x1.12)
     const a = _f.dot(lat);
     const ds = Math.sqrt((a / 0.64) ** 2 + Math.max(0, _f.lengthSq() - a * a));
-    this.capT = t;
-    // + the limb's own fur depth (~8 mm): its shells must stay under the wrapped trunk skin
-    return ds - ((d.r[1] + (d.r[2] - d.r[1]) * t) * 1.16 + 0.013);
+    // muscle bulge + the limb's own fur (~8 mm) at the hip / shoulder, tapering to the tube's own radius + its
+    // short fur at the elbow / stifle (a wider capsule end left a hard 2 cm hem where the free limb leaves the skin)
+    return ds - capR(d, t);
   }
 
   /**
    * The trunk skin wraps the upper arm / thigh (as in the animal: humerus and femur sit inside the body outline,
-   * the free limb starts at the elbow / stifle). Where the limb capsule pokes through the skin, the skin vertex moves
-   * outward along its own radial direction (never inward, so the skin cannot fold around the capsule's far side)
-   * until it clears the capsule; lower-flank skin close to the capsule is drawn a little down it (axilla / flank fold).
+   * the free limb starts at the elbow / stifle). Smooth union of the trunk and each limb capsule, solved along the
+   * vertex's own trunk radial: march out until smin(trunk, capsule, k) >= 0, with the trunk distance taken as the
+   * distance travelled. Neighbouring vertices move continuously (no per-vertex fold flaps), the fillet radius k
+   * gives the axillary web and the flank fold, and a soft cap keeps rays that run down the limb from sliding far.
    * Returns how much this vertex is wrapped over a limb (0..1: the coat shows flank there, not the belly cream).
-   *  P: ring centre, sideS: -sin(theta) (+1 = the trunk's left), ct: cos(theta) (+1 dorsal, -1 ventral)
+   *  P: ring centre, sideS: -sin(theta) (+1 = the trunk's left)
    */
-  private wrapLimbs(p: Vector3, P: Vector3, sideS: number, ct: number): number {
-    let wrap = 0;
+  private wrapLimbs(p: Vector3, P: Vector3, sideS: number): number {
+    _n.subVectors(p, P);
+    const rl = _n.length();
+    if (rl < 1e-6) { this.wrapW = 0; return 0; }
+    _n.multiplyScalar(1 / rl);
+    let lam = 0, wrap = 0;
     for (let i = 0; i < 4; i++) {
-      const d = LEGS[i];
-      const sideW = smoothstep(0.08, 0.45, sideS * d.side);
+      const sideW = smoothstep(0.0, 0.4, sideS * LEGS[i].side);
       if (sideW <= 0) continue;
-      let o = this.capOut(i, p);
-      if (o > FOLD_R) continue;
-      if (o < 0) {
-        // march out along the trunk radial bent toward the capsule's own surface normal (a radial running down
-        // the limb's length, under the croup, would otherwise slide the skin far along it), then bisect the exit
-        _n.subVectors(p, P);
-        const rl = _n.length();
-        if (rl < 1e-6) continue;
-        _n.multiplyScalar(1 / rl);
-        const fl = _f.length();
-        if (fl > 1e-6) { _f.multiplyScalar(1 / fl); if (_f.dot(_n) > -0.3) _n.add(_f).normalize(); }
-        let lo = 0, hi = 0;
-        for (let k = 1; k <= 20; k++) { hi = k * 0.006; if (this.capOut(i, _q.copy(p).addScaledVector(_n, hi)) >= 0) break; lo = hi; }
-        for (let k = 0; k < 6; k++) {
-          const mid = 0.5 * (lo + hi);
-          if (this.capOut(i, _q.copy(p).addScaledVector(_n, mid)) >= 0) hi = mid; else lo = mid;
-        }
-        p.addScaledVector(_n, hi * sideW);
-        wrap = Math.max(wrap, sideW * Math.min(1, hi / 0.012));
-        continue;
-      }
-      // flank fold / axilla: lower skin near the capsule slides down it toward the elbow / stifle
-      const lowW = smoothstep(0.25, -0.45, ct) * FOLD;
-      const near = 1 - smoothstep(0, FOLD_R, o);
-      const w = sideW * lowW * near * near;
-      if (w <= 1e-3) continue;
-      const t = this.capT;
-      const ds = _f.length();
-      if (ds < 1e-6) continue;
-      _h.copy(_f);
-      const t2 = t + (1 - t) * FOLD_SLIDE * near;
-      const rc2 = (d.r[1] + (d.r[2] - d.r[1]) * t2) * 1.16 + 0.013;
-      _g.copy(this.capJ[i]).addScaledVector(_e.subVectors(this.capK[i], this.capJ[i]), t2);
-      // keep the vertex's bearing around the limb, place it just outside the capsule surface
-      _h.multiplyScalar((rc2 + 0.004) / ds).add(_g);
-      p.lerp(_h, w);
-      wrap = Math.max(wrap, w);
+      const k = WRAP_K;
+      const dc0 = this.capOut(i, p);
+      if (dc0 >= k) continue;
+      const f = (x: number) => {
+        const dc = this.capOut(i, _q.copy(p).addScaledVector(_n, x));
+        const h = Math.max(k - Math.abs(x - dc), 0) / k;
+        return Math.min(x, dc) - h * h * k * 0.25;
+      };
+      let lo = 0, hi = 0, ok = false;
+      for (let s = 1; s <= 40; s++) { hi = s * 0.005; if (f(hi) >= 0) { ok = true; break; } lo = hi; }
+      if (!ok) hi = 0.2;
+      else for (let s = 0; s < 7; s++) { const mid = 0.5 * (lo + hi); if (f(mid) >= 0) hi = mid; else lo = mid; }
+      // a radial that heads into the capsule tunnels through it to the far side: bound the march by a continuous
+      // function of the start distance (fillet only outside, a limited push-out inside, equal at the surface).
+      // What is left of the jumps (fillet roots, rays grazing the capsule) is removed by filtering the field.
+      const hk = Math.max(k - Math.abs(dc0), 0) / k;
+      const bound = dc0 >= 0 ? hk * hk * k * 0.25 : -dc0 * 2.5 + k * 0.25;
+      const l = WRAP_MAX * Math.tanh(Math.min(hi, bound) / WRAP_MAX) * sideW;
+      if (l > lam) lam = l;
+      wrap = Math.max(wrap, sideW * smoothstep(0.004, 0.02, hi));
     }
-    return wrap;
+    this.wrapW = wrap;
+    return lam;
+  }
+  private wrapW = 0;
+  private readonly wrapLam = new Float32Array((Math.round(BODY_S / Phenacodus.DS) + 1) * (Phenacodus.RING + 1));
+  private readonly wrapTmp = new Float32Array((Math.round(BODY_S / Phenacodus.DS) + 1) * (Phenacodus.RING + 1));
+
+  /** Displacement field (rings x around): dilate then blur, so the wrap is a continuous bulge with its peaks kept. */
+  private filterWrap(f: Float32Array, tmp: Float32Array, rings: number, cols: number) {
+    const at = (a: Float32Array, r: number, j: number) => a[Math.max(0, Math.min(rings - 1, r)) * cols + ((j % (cols - 1)) + (cols - 1)) % (cols - 1)];
+    for (let pass = 0; pass < 2; pass++) {
+      for (let r = 0; r < rings; r++) for (let j = 0; j < cols; j++) {
+        let m = 0;
+        for (let dr = -1; dr <= 1; dr++) for (let dj = -1; dj <= 1; dj++) m = Math.max(m, at(f, r + dr, j + dj));
+        tmp[r * cols + j] = m;
+      }
+      f.set(tmp);
+    }
+    for (let pass = 0; pass < 4; pass++) {
+      for (let r = 0; r < rings; r++) for (let j = 0; j < cols; j++) {
+        tmp[r * cols + j] = 0.4 * at(f, r, j) + 0.15 * (at(f, r - 1, j) + at(f, r + 1, j) + at(f, r, j - 1) + at(f, r, j + 1));
+      }
+      f.set(tmp);
+    }
   }
 
   private writeSkin() {
@@ -1051,6 +1074,17 @@ export class Phenacodus {
     }
     this.buildSpine();
     this.sampleSpine(this.rp, this.rf);
+    // ring frames: where the dorsal line bends tighter than the section is deep (croup -> tail, chest -> neck,
+    // poll) rings set square to the local tangent cross on the inside of the bend and fold the skin (a slit
+    // between neighbouring rings). Average each ring's forward over a window ~ its own depth.
+    for (let r = 0; r < this.nRings; r++) {
+      const sr = (r / (this.nRings - 1)) * BODY_S;
+      const hw = Math.max(1, Math.min(14, Math.round(lerpTab(PROF, sr, 3) * 0.9 / Phenacodus.DS)));
+      const F = this.rfS[r].set(0, 0, 0);
+      for (let q = Math.max(0, r - hw); q <= Math.min(this.nRings - 1, r + hw); q++) F.add(this.rf[q]);
+      F.normalize();
+    }
+    for (let r = 0; r < this.nRings; r++) this.rf[r].copy(this.rfS[r]);
     const out = this.posAttr.array as Float32Array;
     let c = 0;
     const put = (v: Vector3) => { out[c] = v.x; out[c + 1] = v.y; out[c + 2] = v.z; c += 3; };
@@ -1079,8 +1113,24 @@ export class Phenacodus {
         // mouth & lips: slight groove along the head sides
         if (s < 0.2 && ct < -0.05 && ct > -0.45) x *= 0.97;
         p.copy(P).addScaledVector(lt, x).addScaledVector(up, y);
-        wrapA[r * (R + 1) + j] = this.wrapLimbs(p, P, -st, ct);
+        const vi = r * (R + 1) + j;
+        this.wrapLam[vi] = this.wrapLimbs(p, P, -st);
+        wrapA[vi] = this.wrapW;
         put(p);
+      }
+    }
+    // limb wrap: filtered displacement along each vertex's own trunk radial
+    this.filterWrap(this.wrapLam, this.wrapTmp, this.nRings, R + 1);
+    this.filterWrap(wrapA, this.wrapTmp, this.nRings, R + 1);
+    for (let r = 0; r < this.nRings; r++) {
+      const P = this.rp[r];
+      for (let j = 0; j <= R; j++) {
+        const vi = r * (R + 1) + j, o = vi * 3, l = this.wrapLam[vi];
+        if (l <= 1e-6) continue;
+        _n.set(out[o] - P.x, out[o + 1] - P.y, out[o + 2] - P.z);
+        const nl = _n.length();
+        if (nl < 1e-6) continue;
+        out[o] += _n.x / nl * l; out[o + 1] += _n.y / nl * l; out[o + 2] += _n.z / nl * l;
       }
     }
     // ears
@@ -1130,7 +1180,7 @@ export class Phenacodus {
         const lat = k <= 1 ? 0.64 : 1;
         const rr = rads[Math.min(5, k)] + (rads[Math.min(5, k + 1)] - rads[Math.min(5, k)]) * t;
         // muscle belly front of the forearm / gaskin; joint knobs
-        const knob = 1 + 0.18 * Math.exp(-(((f - 3) / 0.25) ** 2)) + 0.22 * Math.exp(-(((f - 4) / 0.2) ** 2));
+        const knob = 1 + 0.10 * Math.exp(-(((f - 3) / 0.22) ** 2)) + 0.13 * Math.exp(-(((f - 4) / 0.18) ** 2));
         for (let j = 0; j <= LEG_S; j++) {
           const a = (j / LEG_S) * Math.PI * 2;
           const fl = 1 + 0.12 * Math.max(0, Math.cos(a)) * (k === 1 || k === 2 ? 1 : 0);
@@ -1146,10 +1196,12 @@ export class Phenacodus {
         const sz = off === 0 ? 1 : main ? 0.78 : 0.42;
         const c0 = new Vector3().copy(leg.foot).addScaledVector(side, off * 0.016).addScaledVector(this.F, (main ? 0.012 : -0.015) - Math.abs(off) * 0.004);
         if (!main) c0.y += 0.035;
+        // small blunt hoof: a short dome capped at the toe (the old forward cone read as a claw)
+        const HR = [1.0, 0.92, 0.62, 0.04], HF = [0.0, 0.008, 0.014, 0.017];
         for (let r = 0; r < 4; r++) {
           const u = r / 3;
-          const rad = 0.014 * sz * (1 - u * 0.55);
-          const ctr = new Vector3().copy(c0).addScaledVector(this.F, u * 0.03 * sz).setY(c0.y + 0.018 * sz * (1 - u) + 0.002);
+          const rad = 0.013 * sz * HR[r];
+          const ctr = new Vector3().copy(c0).addScaledVector(this.F, HF[r] * sz).setY(c0.y + 0.012 * sz * (1 - u * 0.6) + 0.002);
           for (let j = 0; j <= 8; j++) {
             const a = (j / 8) * Math.PI * 2;
             _v.copy(ctr).addScaledVector(side, Math.cos(a) * rad).setY(ctr.y + Math.sin(a) * rad * 0.8);
@@ -1189,8 +1241,13 @@ export class Phenacodus {
   }
 }
 const LEG_R = 22, LEG_S = 12;
-/** trunk -> limb fold (axilla / flank fold): strength, reach beyond the capsule (m), slide toward the elbow / stifle */
-const FOLD = 0.4, FOLD_R = 0.05, FOLD_SLIDE = 0.45;
+/** trunk / limb smooth-union fillet radius (axilla, flank fold) and the soft cap on how far skin moves out (m) */
+const WRAP_K = 0.045, WRAP_MAX = 0.11;
+/** limb capsule radius at t (0 shoulder / hip joint .. 1 elbow / stifle) */
+function capR(d: LegDef, t: number) {
+  const rt = d.r[1] + (d.r[2] - d.r[1]) * t;
+  return rt * (1.16 - 0.16 * t) + 0.013 - 0.007 * t;
+}
 void DoubleSide;
 
 // ----------------------------------------------------------------------------- scenario director
