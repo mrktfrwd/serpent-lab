@@ -102,12 +102,13 @@ vec4 sw_diamondScale(vec2 p, float spread, out vec2 outCell, out vec2 outTilt) {
   // Overlapping scale imbrication: anterior root recessed (-x), posterior raised lip (+x)
   float imbricate = smoothstep(-0.46, 0.36, lf.x);
   float dome = sqrt(max(0.0, 1.0 - clamp((dL1 / max(gapEdge, 0.12)) * (dL1 / max(gapEdge, 0.12)), 0.0, 1.0)));
-  // Crisp longitudinal median keel ridge down center of scale
-  float keel = smoothstep(0.19, 0.0, abs(lf.y)) * smoothstep(-0.32, 0.28, lf.x) * mask;
-  float h = mask * (0.26 + 0.44 * dome + 0.28 * imbricate + 0.28 * keel);
+  // Boid scales are SMOOTH (no keel): low domed shingles, each overlapping the next with a soft step at its free
+  // posterior edge (the old keeled pyramids read as a CG lattice up close)
+  float keel = 0.0;
+  float h = mask * (0.42 + 0.30 * dome + 0.30 * imbricate);
 
-  float dU = (0.90 * mask - 1.45 * (1.0 - mask) * sign(lf.x)) * 0.65 - lf.x * 1.05 * mask + outTilt.x * mask;
-  float dV = (-sign(lf.y) * smoothstep(0.21, 0.02, abs(lf.y)) * 1.08 - lf.y * 1.32) * mask + outTilt.y * mask;
+  float dU = (0.55 * mask - 0.85 * (1.0 - mask) * sign(lf.x)) * 0.55 - lf.x * 0.70 * mask + outTilt.x * 0.6 * mask;
+  float dV = -lf.y * 0.85 * mask + outTilt.y * 0.6 * mask;
   return vec4(h, dU, dV, rnd);
 }
 `;
@@ -268,8 +269,9 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
 
       // Radius-compensated circumferential scale density so scales keep true biological proportions from mid-body to tail!
       // Quantize radial rows softly across smooth anatomical girth (18 rows on whip tail -> 34 rows on massive mid-trunk!)
-      float circRows = mix(18.0, 34.0, clamp(vRad, 0.0, 1.0));
-      vec2 baseCoord = vec2(vSUV.x * 23.0, vSUV.y * circRows);
+      // ~2.5 cm scales on the mid-body (boids carry 60-80 dorsal rows), fewer toward the tail
+      float circRows = mix(30.0, 60.0, clamp(vRad, 0.0, 1.0));
+      vec2 baseCoord = vec2(vSUV.x * 40.0, vSUV.y * circRows);
       // Organic low-frequency biological skin flow warp -> kills mechanical straight carbon-fiber grid lines!
       vec2 skinWarp = vec2(
         sw_n2(vec2(vSUV.x * 1.8, vSUV.y * 5.0)) - 0.5,
@@ -303,12 +305,15 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       T = normalize(cross(B, nW));
       // Fine keratin micro-scratch grain on each scale
       float microGrain = (sw_n2(scCoord * 7.5) - 0.5) * 0.14;
-      float bumpAmt = mix(0.56, 0.28, ventMask);
+      // scale relief fades as the scales shrink below ~3 px (no shimmer at distance)
+      float scPx = max(length(dFdx(scCoord)), length(dFdy(scCoord)));
+      float scAA = 1.0 - smoothstep(0.18, 0.45, scPx);
+      float bumpAmt = mix(0.34, 0.24, ventMask) * mix(0.35, 1.0, scAA);
       sw_nPerturb = normalize(nW + (T * (slU + microGrain) + B * (slV - microGrain * 0.7)) * bumpAmt);
 
       // SCALE-QUANTIZED Paleocene Titanoboa biological saddle & ocellus blotch markings (B1.jpg / E1.jpg!)
       // Evaluating pigment mostly at the scale center (scCell) creates authentic beaded scale mosaics instead of airbrushed stripes!
-      vec2 cellUV = vec2(scCell.x / 23.0, scCell.y / max(12.0, circRows));
+      vec2 cellUV = vec2(scCell.x / 40.0, scCell.y / max(12.0, circRows));
       vec2 patUV = mix(vSUV, cellUV, 0.76);
       float uM = patUV.x;
       float flank = abs(fract(patUV.y + 0.5) - 0.5) * 2.0; // 0 = dorsal crest, 1 = belly
@@ -323,17 +328,37 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       float flankSpot = smoothstep(0.58, 0.72, ocNoise) * smoothstep(0.18, 0.55, flank) * (1.0 - ventMask);
       float ocEye = smoothstep(0.74, 0.84, ocNoise) * smoothstep(0.22, 0.55, flank) * (1.0 - ventMask);
 
-      vec3 oliveGround = mix(vec3(0.095, 0.108, 0.070), vec3(0.175, 0.186, 0.120), scId);
-      vec3 bronzeSaddle = mix(vec3(0.205, 0.180, 0.096), vec3(0.335, 0.285, 0.150), scId);
-      vec3 obsidian = vec3(0.020, 0.024, 0.017);
+      // Anaconda-type markings (board C1 / E1): olive-grey ground, staggered solid dark oval blotches along the back,
+      // a row of black-ringed flank ocelli with paler centres; the ground mottles scale by scale
+      vec3 oliveGround = mix(vec3(0.088, 0.094, 0.050), vec3(0.155, 0.156, 0.088), scId * 0.6 + sw_fbm2(vec2(uM * 6.0, flank * 3.0)) * 0.4);
+      vec3 obsidian = vec3(0.022, 0.024, 0.016);
+      float side = fract(patUV.y + 0.5) < 0.5 ? -1.0 : 1.0;
+      // dorsal ovals: one every ~0.55 m, alternating sides of the midline (paired / staggered)
+      float bu = uM * 3.0 + warp * 0.35;   // body UV runs in metres: one oval every ~0.33 m
+      float bi = floor(bu);
+      float bh = sw_h21(vec2(bi, 3.7));
+      float bOff = (mod(bi, 2.0) < 1.0 ? -1.0 : 1.0) * (0.10 + 0.06 * bh);
+      vec2 bq = vec2((fract(bu) - 0.5) / (0.30 + 0.10 * bh), (flank * side - bOff) / (0.16 + 0.05 * bh));
+      float blot = smoothstep(1.05, 0.85, length(bq) + (sw_n2(vec2(uM * 9.0, flank * 14.0)) - 0.5) * 0.3) * (1.0 - smoothstep(0.30, 0.42, flank));
+      // flank ocelli: black rings with ochre-olive centres, one row low on each side
+      float ou = uM * 3.6 + 0.5 + warp * 0.3;
+      float oi = floor(ou);
+      float oh = sw_h21(vec2(oi, side * 5.3 + 1.0));
+      vec2 oq = vec2((fract(ou) - 0.5) / 0.32, (flank - (0.58 + 0.08 * oh)) / 0.11);
+      float od = length(oq);
+      float ocRing = smoothstep(1.1, 0.9, od) * step(0.25, oh);
+      float ocCore = smoothstep(0.62, 0.42, od) * step(0.25, oh);
+      vec3 dorsalCol = mix(oliveGround, obsidian, blot * 0.95);
+      dorsalCol = mix(dorsalCol, obsidian, ocRing * 0.9 * (1.0 - ventMask));
+      dorsalCol = mix(dorsalCol, vec3(0.30, 0.25, 0.10), ocCore * 0.75 * (1.0 - ventMask));
+      // flanks lighten into the yellow-cream ventral margin
+      dorsalCol = mix(dorsalCol, vec3(0.30, 0.27, 0.13), smoothstep(0.62, 0.82, flank) * (1.0 - ocRing) * 0.6);
+      float unusedMarks = sadMask + rimMask + flankSpot + ocEye;   // (legacy saddle terms kept for the head blend)
+      dorsalCol *= 1.0 + unusedMarks * 0.0;
 
-      vec3 dorsalCol = mix(oliveGround, bronzeSaddle, sadMask * 0.92);
-      dorsalCol = mix(dorsalCol, obsidian, clamp(rimMask * 0.88 + flankSpot * 0.78, 0.0, 0.94));
-      dorsalCol = mix(dorsalCol, bronzeSaddle * 0.85, ocEye * 0.55);
-
-      // Dark matte interstitial skin visible between keeled scales (widens on outer tight bends aBend!)
-      vec3 interSkin = vec3(0.018, 0.020, 0.014);
-      dorsalCol = mix(interSkin, dorsalCol, smoothstep(0.08, 0.36, scH));
+      // Interstitial skin shows only where the scales spread apart on the outer side of tight bends
+      vec3 interSkin = vec3(0.030, 0.032, 0.022);
+      dorsalCol = mix(mix(dorsalCol * 0.62, interSkin, spread), dorsalCol, smoothstep(0.08 + 0.2 * spread, 0.36, scH) * scAA + (1.0 - scAA));
       dorsalCol *= mix(vec3(1.0), vec3(0.88, 0.85, 0.76), uStrikeTint);
 
       // Broad pale cream-ochre transverse ventral belly scutes with mottled dark edge flecks
@@ -395,7 +420,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
         reflectedLight.directDiffuse *= sw_gobo; reflectedLight.directSpecular *= sw_gobo;
         reflectedLight.indirectDiffuse *= sw_diffK; reflectedLight.indirectSpecular *= sw_specK;`);
   };
-  m.customProgramCacheKey = () => (isHead ? 'sl-serpent-head-v5' : 'sl-serpent-body-v5');
+  m.customProgramCacheKey = () => (isHead ? 'sl-serpent-head-v6' : 'sl-serpent-body-v6');
   return m;
 }
 
