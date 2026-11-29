@@ -77,6 +77,8 @@ export interface SerpentMetrics {
   headPos: [number, number, number];
 }
 
+/** max angle between the skull's forward axis and the neck (rad) */
+const HEAD_NECK_MAX = 0.6;
 const N = 60;              // Spine joints (0 = occipital skull atlas, 59 = prehensile tail tip)
 const TOTAL_LEN = 13.0;    // 13-meter Paleocene Titanoboa cerrejonensis (fossil adult scale!)
 const SUB_PER_SEG = 3;     // Smooth Catmull-Rom subdivisions per segment -> 178 skin rings
@@ -97,6 +99,7 @@ const _xAxis = new Vector3(1, 0, 0);
 const _q = new Quaternion();
 const _q2 = new Quaternion();
 const _q3 = new Quaternion();
+const _q4 = new Quaternion(), _q5 = new Quaternion();
 const _m4 = new Matrix4();
 const _hit = { point: new Vector3(), distance: 0, faceIndex: 0 };
 
@@ -1263,7 +1266,16 @@ export class Titanoboa {
     if (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 0.35) {
       this.sampleConstrictWorld(0, _e);
       this.pos[0].lerp(_e, t >= this.huntStrikeT + 0.6 ? 1 : 0.5);
-      this.enforceLength(true, 0);
+      // ...and the neck is seated behind it along the bite path (the first segments were knocked round the pinned head
+      // by passing loops / the hull at up to ~3,300 deg/s, swinging the body tube out from behind the skull: the head
+      // looked torn off the body). Ramped in over the end of the strike so the lunge line hands over smoothly.
+      const k = smoothstep(0.35, 1.1, t - this.huntStrikeT);
+      for (let i = 1; i <= 3; i++) {
+        this.sampleConstrictWorld(this.arcM[i], _e);
+        this.pos[i].lerp(_e, k * [0, 1, 0.7, 0.35][i]);
+      }
+      // the seat moves joints: re-solve the whole chain from the bite so it stays inextensible
+      for (let it = 0; it < 4; it++) { this.enforceLength(true, 0); this.enforceLength(false, 0); }
     }
 
     // 4. Exact physics invariant metrics
@@ -2246,6 +2258,22 @@ export class Titanoboa {
     if (dt > 0 && this.headQInit) this.headGroup.quaternion.slerp(_q3, 1 - Math.exp(-dt / (biting ? 0.3 : 0.035)));
     else this.headGroup.quaternion.copy(_q3);
     this.headQInit = true;
+    // the skull stays on the neck: its forward axis may turn at most HEAD_NECK_MAX from the neck (joint 1 -> 0).
+    // The bite pose (latched to the croc) used to swing the skull up to ~130 deg off the neck right after the strike,
+    // baring the end of the body tube: the head looked torn off the body for ~1.5 s.
+    {
+      const nk = _f.subVectors(this.pos[0], this.pos[1]);
+      if (nk.lengthSq() > 1e-8) {
+        nk.normalize();
+        const sf = _g.set(0, 0, 1).applyQuaternion(this.headGroup.quaternion);
+        const ang = Math.acos(clamp(sf.dot(nk), -1, 1));
+        if (ang > HEAD_NECK_MAX) {
+          _q5.setFromUnitVectors(sf, nk);
+          _q4.identity().slerp(_q5, (ang - HEAD_NECK_MAX) / ang);
+          this.headGroup.quaternion.premultiply(_q4).normalize();
+        }
+      }
+    }
 
     SERPENT_UNIFORMS.uHeadWet.value = this.wet[0];
     SERPENT_UNIFORMS.uHeadMud.value = this.mud[0];

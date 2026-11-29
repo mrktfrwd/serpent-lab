@@ -14,12 +14,35 @@ import {
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
 
+/**
+ * River centre line. Past the walkable set the channel bends hard away (downstream to -X, upstream to +X), so a view
+ * along the river ends on a forested gorge wall rather than running out into open sky at the terrain edge (walk mode
+ * found a grey void at both ends). Inside z -29..21 the line is the original meander (presets unchanged).
+ */
+const BEND_DN = 21, BEND_UP = -29, K_DN = 0.06, K_UP = 0.09;
 export function riverCenterX(z: number): number {
-  return 1.65 * Math.sin(z * 0.085) + 0.65 * Math.cos(z * 0.045);
+  const dn = Math.max(0, z - BEND_DN), up = Math.max(0, BEND_UP - z);
+  return 1.65 * Math.sin(z * 0.085) + 0.65 * Math.cos(z * 0.045) - K_DN * dn * dn + K_UP * up * up;
 }
 export function riverSlopeX(z: number): number {
-  return 1.65 * 0.085 * Math.cos(z * 0.085) - 0.65 * 0.045 * Math.sin(z * 0.045);
+  const dn = Math.max(0, z - BEND_DN), up = Math.max(0, BEND_UP - z);
+  return 1.65 * 0.085 * Math.cos(z * 0.085) - 0.65 * 0.045 * Math.sin(z * 0.045) - 2 * K_DN * dn - 2 * K_UP * up;
 }
+/** distance from (x, z) across the channel (perpendicular to the centre line, approximate) */
+export function riverPerpDist(x: number, z: number): number {
+  const sl = riverSlopeX(z);
+  return Math.abs(x - riverCenterX(z)) / Math.sqrt(1 + sl * sl);
+}
+/** the same centre line / slope in GLSL (river flow, canopy cover) */
+export const RIVER_CX_GLSL = /* glsl */ `
+#ifndef SL_RIVER_CX
+#define SL_RIVER_CX
+float sl_riverCX(float z){ float dn = max(0.0, z - ${BEND_DN.toFixed(1)}), up = max(0.0, ${BEND_UP.toFixed(1)} - z);
+  return 1.65 * sin(z * 0.085) + 0.65 * cos(z * 0.045) - ${K_DN} * dn * dn + ${K_UP} * up * up; }
+float sl_riverSlope(float z){ float dn = max(0.0, z - ${BEND_DN.toFixed(1)}), up = max(0.0, ${BEND_UP.toFixed(1)} - z);
+  return 1.65 * 0.085 * cos(z * 0.085) - 0.65 * 0.045 * sin(z * 0.045) - ${2 * K_DN} * dn - ${2 * K_UP} * up; }
+#endif
+`;
 export const RIVER_HALF_WIDTH = 4.9;
 
 export const WATER = {
@@ -71,6 +94,7 @@ void main(){
 
 const RIVER_FS = /* glsl */ `
 ${SKY_GLSL}
+${RIVER_CX_GLSL}
 ${RIVER_HEIGHT_GLSL}
 uniform vec3 uCamPos; uniform vec2 uRes; uniform mat4 uProj, uInvProj, uReflVP;
 uniform sampler2D uSceneColor, uSceneDepth, uReflTex; uniform float uSunAmt, uHasRefl;
@@ -100,9 +124,9 @@ void main(){
   vec3 V = normalize(uCamPos - vW);
   float viewDist = length(uCamPos - vW);
 
-  float cx = 1.65 * sin(vW.z * 0.085) + 0.65 * cos(vW.z * 0.045);
-  float slopeX = 1.65 * 0.085 * cos(vW.z * 0.085) - 0.65 * 0.045 * sin(vW.z * 0.045);
-  float bankT = clamp(abs(vW.x - cx) / 4.9, 0.0, 1.0);
+  float cx = sl_riverCX(vW.z);
+  float slopeX = sl_riverSlope(vW.z);
+  float bankT = clamp(abs(vW.x - cx) / sqrt(1.0 + slopeX * slopeX) / 4.9, 0.0, 1.0);
   float speedK = (1.0 - 0.58 * bankT * bankT) * uFlow;
   vec2 fDir = normalize(vec2(slopeX, 1.0)) * speedK;
 
@@ -210,7 +234,39 @@ void main(){
   float shoreFoam = smoothstep(0.14, 0.022, waterDist) * smoothstep(0.0, 0.025, waterDist) * lace * 0.20;
   float totalFoam = clamp(shoreFoam + wakeFoam * (0.42 + 0.58 * lace) * 0.74, 0.0, 0.84);
   vec3 foamCol = vec3(0.42, 0.44, 0.38) * (0.62 + 0.38 * uSunAmt);
+  // flow lines: faint bubble / scum streaks drawn out along the current in the main channel (the surface read as a
+  // still pond at walk scale), carried at the surface speed
+  float acrossN = (vW.x - cx) / sqrt(1.0 + slopeX * slopeX);
+  float surfV = 0.42 * speedK;
+  float zf = vW.z - uTime * surfV;
+  // meandering, broken bubble lines (straight ruled streaks read as scratches on glass)
+  float warp = (sw_n2(vec2(acrossN * 0.7, zf * 0.45)) - 0.5) * 0.9;
+  vec2 fq = vec2((acrossN + warp) * 3.2, zf * 0.55);
+  float lineN = sw_n2(fq);
+  float streak = smoothstep(0.80, 0.90, lineN) * smoothstep(0.35, 0.75, sw_n2(vec2(acrossN * 1.3, zf * 1.6) + 3.7));
+  streak *= 0.55 + 0.45 * sw_n2(vW.xz * 9.0 - vec2(0.0, uTime * surfV * 9.0));   // bubbly, not a solid line
+  totalFoam = clamp(totalFoam + streak * 0.07 * (1.0 - smoothstep(0.55, 0.9, bankT)) * distAtten, 0.0, 0.84);
   col = mix(col, foamCol, totalFoam);
+
+  // floating debris: leaves and the odd twig drifting with the current (cells advected along the flow; a leaf lies flat,
+  // matte and opaque on the surface, blocking the reflection)
+  {
+    vec2 dq = vec2(acrossN / 0.9, (vW.z - uTime * surfV) / 0.9);
+    vec2 cell = floor(dq), f = fract(dq);
+    float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    if (h > 0.80 && bankT < 0.95 && viewDist < 30.0) {
+      vec2 o = vec2(fract(h * 13.7), fract(h * 71.3)) * 0.6 + 0.2;
+      float a = h * 40.0 + uTime * 0.3 * (h - 0.9);
+      vec2 d = (f - o) * 0.9;
+      d = mat2(cos(a), -sin(a), sin(a), cos(a)) * d;
+      bool twig = h > 0.965;
+      float m = twig ? smoothstep(0.012, 0.006, abs(d.y)) * smoothstep(0.11, 0.09, abs(d.x))
+                     : smoothstep(1.0, 0.85, length(d / vec2(0.035, 0.055)) + abs(d.x) * 4.0);
+      vec3 dcol = twig ? vec3(0.05, 0.035, 0.02) : mix(vec3(0.10, 0.06, 0.025), vec3(0.08, 0.09, 0.03), fract(h * 7.3));
+      dcol *= 0.45 + 0.55 * uSunAmt;
+      col = mix(col, dcol, m * 0.95);
+    }
+  }
 
   float alpha = smoothstep(0.0, 0.052, waterDist);
   gl_FragColor = vec4(col, alpha);

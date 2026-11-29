@@ -15,8 +15,9 @@ import { MeshBVH } from 'three-mesh-bvh';
 import {
   boulderMaterial, cypressBarkMaterial, fallenLogMaterial, floraMaterial, fungiMaterial, gorgeTerrainMaterial, WORLD,
 } from './materials';
-import { riverCenterX, RIVER_HALF_WIDTH } from '../water/river';
+import { riverCenterX, riverPerpDist, riverSlopeX, RIVER_HALF_WIDTH } from '../water/river';
 import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
+import { buildUnderstory, frond } from './understory';
 
 export interface Occluder { x: number; z: number; r: number; y0: number; y1: number }
 export interface SpineNode { p: Vector3; r: number }
@@ -37,6 +38,8 @@ export interface GorgeArena {
   occluders: Occluder[];
   boughMid: Vector3;
   mudClearing: Vector3;
+  /** 0..1 forest-floor fern density (understory.ts) */
+  floraDensity: (x: number, z: number) => number;
 }
 
 function hash2(x: number, z: number): number {
@@ -73,17 +76,27 @@ function makeSurfaceTop(bvh: MeshBVH) {
 
 export function gorgeHeightAt(x: number, z: number): number {
   const cx = riverCenterX(z);
-  const dx = x - cx;
+  const sl = riverSlopeX(z);
+  // distance across the channel (perpendicular): past the set the channel bends hard away (river.ts)
+  const dx = (x - cx) / Math.sqrt(1 + sl * sl);
   const adx = Math.abs(dx);
   const bankT = smoothstep(RIVER_HALF_WIDTH * 0.42, RIVER_HALF_WIDTH * 1.28, adx);
   const ridgeT = smoothstep(RIVER_HALF_WIDTH * 1.15, 22.0, adx);
   let y = -1.32 + bankT * 1.95 + ridgeT * 4.8;
+  // an irregular waterline: small bays and points along the bank (the smooth profile drew a ruler-straight shore)
+  const shoreZone = bankT * (1 - bankT) * 4;
+  y += shoreZone * (Math.sin(x * 0.9 + z * 1.7) * Math.sin(z * 0.63 - x * 0.4) * 0.17 + Math.sin(x * 2.1 - z * 1.3) * 0.05);
 
   const shoal = Math.exp(-(((z - 8.2) / 4.6) ** 2)) * Math.exp(-(((dx + 1.4) / 5.2) ** 2));
   y += shoal * 0.84;
 
-  const farHill = smoothstep(-24, -40, z) * (2.6 + Math.sin(x * 0.16) * 1.2);
+  // the far hills rise on the banks only: the channel keeps running round the upstream bend (it used to climb out of
+  // the water into a beach at the terrain edge)
+  const farHill = smoothstep(-24, -40, z) * (2.6 + Math.sin(x * 0.16) * 1.2) * smoothstep(0.15, 0.85, bankT);
   y += farHill;
+  // the gorge closes beyond both bends (forested slopes across the channel, trees on them): a view down the river ends
+  // in mist and forest, never at the terrain edge
+  y += smoothstep(33, 40, z) * 7.0 + smoothstep(-35, -41, z) * 7.0;
 
   // Muddy constriction bank clearing on left bank around (-6.4, z = 4.2) (E1!)
   const clearD = Math.hypot(x - (-6.4), z - 4.2);
@@ -115,7 +128,17 @@ function makeHorsetailGeo(): BufferGeometry {
   // (uv.y runs along every part so the shader puts the dark node sheaths at the joints)
   const parts: BufferGeometry[] = [];
   const h = 1.28;
-  const stem = new CylinderGeometry(0.011, 0.022, h, 10, 6);
+  // slim (giant horsetails are 1-3 cm across) and tapering to a point: walk mode saw thick flat-topped tubes
+  const stem = new CylinderGeometry(0.0016, 0.0135, h, 10, 8);
+  {
+    const pa = stem.getAttribute('position');
+    for (let i = 0; i < pa.count; i++) {
+      const u = (pa.getY(i) + h / 2) / h;
+      // near-constant girth up the stem, then the last ~15 % narrows to the tip
+      const k = (0.62 + 0.38 * (1 - u)) * (u > 0.85 ? 1 - (u - 0.85) / 0.15 * 0.75 : 1) / ((0.0016 + (0.0135 - 0.0016) * (1 - u)) / 0.0135);
+      pa.setX(i, pa.getX(i) * k); pa.setZ(i, pa.getZ(i) * k);
+    }
+  }
   stem.translate(0, h * 0.5, 0);
   parts.push(prepMesh(stem));
   for (let w = 0; w < 6; w++) {
@@ -124,7 +147,7 @@ function makeHorsetailGeo(): BufferGeometry {
     const nb = 8;
     for (let k = 0; k < nb; k++) {
       const ang = (k / nb) * Math.PI * 2 + w * 0.41;
-      const br = new CylinderGeometry(0.0022, 0.0045, len, 3, 1);
+      const br = new CylinderGeometry(0.0008, 0.0026, len, 3, 1);
       br.translate(0, len * 0.5, 0);
       br.rotateZ(0.62 - w * 0.03);
       br.rotateY(ang);
@@ -232,17 +255,42 @@ function makeBromeliadGeo(): BufferGeometry {
   return merged;
 }
 
+/** tree-fern trunk top in the trunk's own frame (the crown and the dead-frond skirt are placed here) */
+const TF_TOP = new Vector3(Math.sin(2.4) * 0.22, 3.25, 0);
 function makeTallTreeFernTrunkGeo(): BufferGeometry {
-  const g = new CylinderGeometry(0.11, 0.22, 3.4, 8, 6);
+  // columnar (tree-fern trunks barely taper), a swollen fibrous root mantle at the foot, and a knob of frond bases at
+  // the top that the crown grows out of (walk mode: the trunk came to a point under a crown floating ~0.4 m above it)
+  const g = new CylinderGeometry(0.14, 0.19, 3.4, 10, 10);
   const pa = g.getAttribute('position');
   for (let i = 0; i < pa.count; i++) {
     const y = pa.getY(i) + 1.7;
     const u = y / 3.4;
-    pa.setX(i, pa.getX(i) + Math.sin(u * 2.4) * 0.22);
+    const mantle = 1 + 0.55 * Math.max(0, 1 - u / 0.14) ** 2;
+    const ang = Math.atan2(pa.getZ(i), pa.getX(i));
+    const knobble = 1 + 0.06 * Math.sin(ang * 5 + y * 7) * Math.sin(y * 13);
+    pa.setX(i, pa.getX(i) * mantle * knobble + Math.sin(u * 2.4) * 0.22);
+    pa.setZ(i, pa.getZ(i) * mantle * knobble);
     pa.setY(i, y - 0.15);
   }
   g.computeVertexNormals();
-  return prepMesh(g);
+  const knob = new IcosahedronGeometry(0.2, 2);
+  knob.scale(1, 0.75, 1);
+  knob.translate(TF_TOP.x, TF_TOP.y + 0.02, TF_TOP.z);
+  const m = mergeGeometries([prepMesh(g), prepMesh(knob)], false)!;
+  return m;
+}
+
+/** the skirt of dead fronds hanging under a tree-fern crown */
+function makeTreeFernSkirtGeo(): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  for (let f = 0; f < 8; f++) {
+    const az = (f / 8) * Math.PI * 2 + hash2(f, 3.3) * 0.5;
+    parts.push(frond(0.75 + hash2(f, 5.1) * 0.35, 0.34, -1.05 - hash2(f, 7.7) * 0.35, -0.25, az, 5, 0));
+  }
+  const m = mergeGeometries(parts, false)!;
+  m.translate(TF_TOP.x, TF_TOP.y - 0.04, TF_TOP.z);
+  m.computeVertexNormals();
+  return m;
 }
 
 function makeSunMotes(): Points {
@@ -390,6 +438,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   // 2. Hero Buttressed Bald-Cypress (cypress.glb) + climbable spine
   const loader = new GLTFLoader();
   const cypressPos = new Vector3(-5.6, 0.25, -1.8);
+  const cypParts: BufferGeometry[] = [];
   const barkMat = cypressBarkMaterial();
   const cGltf = await loader.loadAsync(new URL('models/cypress.glb', document.baseURI).href);
   cGltf.scene.position.copy(cypressPos);
@@ -402,9 +451,20 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const wg = stripForBvh(o.geometry);
       wg.applyMatrix4(o.matrixWorld);
       collideParts.push(wg);
+      cypParts.push(wg);
     }
   });
   root.add(cGltf.scene);
+  // the bark surface, for seating epiphytes / moss on it (they were placed at fixed heights and floated once the
+  // buttresses were rebuilt)
+  const cypBvh = new MeshBVH(mergeGeometries(cypParts.map((g) => g.clone()), false)!);
+  const _sr = new Ray(new Vector3(), new Vector3(0, -1, 0));
+  /** first bark hit straight down from `above` m over (x, z), or null */
+  const barkTop = (x: number, z: number, y: number, above = 1.2) => {
+    _sr.origin.set(x, y + above, z);
+    const h = cypBvh.raycastFirst(_sr, DoubleSide, 0, above + 2.5);
+    return h ? { y: h.point.y, ny: h.face ? h.face.normal.y : 1 } : null;
+  };
 
   // 2a. Hero cypress crown (walk mode looked up at bare stubs): drooping feathery needle sprays (bald-cypress
   // foliage) on the outer halves of the four upper boughs, the trunk top, and above the far end of the river bough and
@@ -660,7 +720,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
 
   // 5. Dense Clumped Equisetum Horsetail Reed Stands
   const htGeo = makeHorsetailGeo();
-  const htMat = floraMaterial([0.098, 0.175, 0.052], 'horsetail');
+  // dark viridian (A1 / F1), never bamboo-lime: walk mode put these right in front of the lens
+  const htMat = floraMaterial([0.062, 0.112, 0.040], 'horsetail');
   const htMats: Matrix4[] = [];
   for (let cl = 0; cl < 140; cl++) {
     const side = cl % 2 === 0 ? -1 : 1;
@@ -731,8 +792,10 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     p.set(x, y - 0.1, z);
     sc.set(s, s, s);
     tfTrunkMats.push(new Matrix4().compose(p, q, sc));
-    p.set(x, y + 3.15 * s, z);
+    // crown on the trunk's actual (bent) top; the rosette's frond bases sit 0.40 up its own frame
+    p.copy(TF_TOP).multiplyScalar(s).applyQuaternion(q).add(new Vector3(x, y - 0.1, z));
     sc.set(s * 1.38, s * 1.15, s * 1.38);
+    p.y -= 0.40 * sc.y - 0.05;
     fernMats.push(new Matrix4().compose(p, q, sc));
   }
   // Dedicated lush rainforest tree-fern crowns framing the blurred bokeh background behind C1 macro skull!
@@ -748,8 +811,9 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     p.set(bx, by - 0.1, bz);
     sc.set(bs, bs, bs);
     tfTrunkMats.push(new Matrix4().compose(p, q, sc));
-    p.set(bx, by + 3.15 * bs, bz);
+    p.copy(TF_TOP).multiplyScalar(bs).applyQuaternion(q).add(new Vector3(bx, by - 0.1, bz));
     sc.set(bs * 1.45, bs * 1.25, bs * 1.45);
+    p.y -= 0.40 * sc.y - 0.05;
     fernMats.push(new Matrix4().compose(p, q, sc));
   }
   const fernMesh = new InstancedMesh(fernGeo, fernMat, fernMats.length);
@@ -758,7 +822,11 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   const tfTrunks = new InstancedMesh(tfTrunkGeo, barkMat, tfTrunkMats.length);
   tfTrunkMats.forEach((m, i) => tfTrunks.setMatrixAt(i, m));
   tfTrunks.castShadow = true; tfTrunks.receiveShadow = true;
-  root.add(fernMesh, tfTrunks);
+  // dead fronds hang in a brown skirt under each crown (tint ratio vs the live fern tint turns the atlas brown)
+  const skirt = new InstancedMesh(makeTreeFernSkirtGeo(), floraMaterial([0.085, 0.052, 0.026], 'fern'), tfTrunkMats.length);
+  tfTrunkMats.forEach((m, i) => skirt.setMatrixAt(i, m));
+  skirt.receiveShadow = true;
+  root.add(fernMesh, tfTrunks, skirt);
 
   // 6b. Epiphytic Bromeliad Rosettes perched along the mossy hero cypress bough & buttresses
   const bromGeo = makeBromeliadGeo();
@@ -770,20 +838,26 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const node = cypressPath.bough[idx];
     const sideOff = (k % 2 === 0 ? 1 : -1) * node.r * 0.32;
     p.set(node.p.x, node.p.y + node.r * 0.88, node.p.z + sideOff);
+    const bt = barkTop(p.x, p.z, node.p.y + node.r, 0.6);
+    if (bt) p.y = bt.y - 0.03;
     q.setFromAxisAngle(new Vector3(0, 1, 0), k * 1.7 + 0.5);
     const s = 0.88 + (k % 3) * 0.24;
     sc.set(s, s, s);
     bromMats.push(new Matrix4().compose(p, q, sc));
   }
-  for (let k = 0; k < 6; k++) {
-    const ang = -0.9 + k * 0.58;
-    const rad = 1.45 + (k % 2) * 0.45;
+  // rosettes in the crotches of the buttress roots: seated on the bark (a near-level top), never in the air
+  for (let k = 0, placed = 0; k < 40 && placed < 6; k++) {
+    const ang = -0.9 + k * 0.58 + (k >= 6 ? hash2(k, 4.1) * 0.5 : 0);
+    const rad = 1.2 + hash2(k, 6.3) * 1.2;
     const ex = cypressPos.x + Math.cos(ang) * rad;
     const ez = cypressPos.z + Math.sin(ang) * rad;
-    p.set(ex, gorgeHeightAt(ex, ez) + 0.65 + (k % 2) * 0.45, ez);
+    const bt = barkTop(ex, ez, gorgeHeightAt(ex, ez), 3.0);
+    if (!bt || bt.ny < 0.6 || bt.y < gorgeHeightAt(ex, ez) + 0.2 || bt.y < 0.15) continue;
+    p.set(ex, bt.y - 0.04, ez);
     q.setFromAxisAngle(new Vector3(0, 1, 0), k * 1.3);
-    sc.set(1.05, 1.05, 1.05);
+    sc.set(0.85, 0.85, 0.85);
     bromMats.push(new Matrix4().compose(p, q, sc));
+    placed++;
   }
   const bromMesh = new InstancedMesh(bromGeo, bromMat, bromMats.length);
   bromMats.forEach((m, i) => bromMesh.setMatrixAt(i, m));
@@ -802,6 +876,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const ny = Math.cos(ang) * node.r * 0.94;
       const nz = Math.sin(ang) * node.r * 0.94;
       p.set(node.p.x + ox, node.p.y + ny, node.p.z + nz);
+      const bt = barkTop(p.x, p.z, node.p.y + node.r, 0.5);
+      if (bt && Math.abs(bt.y - p.y) < 0.25) p.y = bt.y - 0.01;
       q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, k * 11.7) * Math.PI);
       const s = 0.65 + hash2(i, k * 5.3) * 0.72;
       sc.set(s, s * 0.85, s);
@@ -847,6 +923,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const x = cx + side * bankOff;
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 8.4) continue;
     if (z > -20 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 1.48) continue;
+    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.3) continue;
     if (z > 2 && x < -4 && x > -14) continue;
     if (distToTrail(x, z) < 1.2) continue;
     const y = gorgeHeightAt(x, z);
@@ -865,12 +942,11 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   // river corridor, the cypress, the E1 clearing / hunt bank and the Phenacodus trail.
   for (let i = 0; i < 260; i++) {
     const x = -41 + hash2(i, 51.3) * 82, z = -41 + hash2(i, 53.9) * 82;
-    const cx = riverCenterX(z);
-    if (Math.abs(x - cx) < RIVER_HALF_WIDTH * 2.0) continue;
+    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.0) continue;
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 9.5) continue;
     if (x > -15 && x < -2.5 && z > -1 && z < 13) continue;
     if (distToTrail(x, z) < 1.8) continue;
-    if (z > -20 && z < 19 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue; // sparser near the banks
+    if (z > -20 && z < 19 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue; // sparser near the banks
     const y = gorgeHeightAt(x, z);
     occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
     const s = 0.8 + hash2(i, 57.7) * 1.1;
@@ -887,12 +963,26 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const r = 33 + hash2(i, 73.7) * 8;
     const x = Math.sin(a) * r, z = Math.cos(a) * r;
     if (Math.abs(x) > 41.5 || Math.abs(z) > 41.5) continue;
-    if (Math.abs(x - riverCenterX(z)) < RIVER_HALF_WIDTH * 1.2) continue;   // the river runs out between the walls
+    if (Math.abs(z) < 34 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.25) continue;   // the river runs on round the bends; across the closures beyond, trees
     const y = gorgeHeightAt(x, z);
     const s = 1.35 + hash2(i, 75.3) * 0.9;
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 77.9) * Math.PI * 2);
     sc.set(s, s * (0.95 + hash2(i, 79.1) * 0.4), s);
+    const m = new Matrix4().compose(p, q, sc);
+    bgTrunkMats.push(m);
+    bgCanopyMats.push(m);
+  }
+  // 8d. Forest on the closures across the channel past both bends (the far views down the river end here)
+  for (let i = 0; i < 90; i++) {
+    const up = i % 2 === 0;
+    const z = up ? -35.5 - hash2(i, 81.3) * 5.5 : 34.5 + hash2(i, 81.3) * 6.5;
+    const x = -40 + hash2(i, 83.9) * 80;
+    const y = gorgeHeightAt(x, z);
+    const s = 1.15 + hash2(i, 85.1) * 0.9;
+    p.set(x, y - 0.8, z);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 87.7) * Math.PI * 2);
+    sc.set(s, s * (0.95 + hash2(i, 89.3) * 0.4), s);
     const m = new Matrix4().compose(p, q, sc);
     bgTrunkMats.push(m);
     bgCanopyMats.push(m);
@@ -908,6 +998,24 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   ringTrunks.receiveShadow = true;
   root.add(ringTrunks);
   root.add(bgTrunks, bgCanopies);
+
+  let floraDensity = (_x: number, _z: number) => 0;
+  // 8e. Forest-floor understory: ground ferns, aroids, understory palms, deadfall (understory.ts)
+  {
+    const trunks: { x: number; z: number; r: number }[] = [];
+    const tv = new Vector3(), ts = new Vector3(), tq = new Quaternion();
+    for (const m of bgTrunkMats) { m.decompose(tv, tq, ts); trunks.push({ x: tv.x, z: tv.z, r: 0.95 * ts.x }); }
+    for (const m of tfTrunkMats) { m.decompose(tv, tq, ts); trunks.push({ x: tv.x, z: tv.z, r: 0.3 * ts.x }); }
+    for (const [bx, bz, rx, , rz] of boulderSpecs) trunks.push({ x: bx, z: bz, r: Math.max(rx, rz) });
+    const tmpl = logGltf.scene.clone();
+    tmpl.position.set(0, 0, 0); tmpl.rotation.set(0, 0, 0); tmpl.scale.set(1, 1, 1);
+    const st = buildUnderstory({
+      root, heightAt: gorgeHeightAt, collide: collideParts, occluders, trunks, cypress: cypressPos, barkMat,
+      logScene: tmpl, logMat, funMat,
+    });
+    root.userData.understory = { ferns: st.ferns, aroids: st.aroids, palms: st.palms, logs: st.logs, logSpots: st.logSpots };
+    floraDensity = st.density;
+  }
 
   // 9. Unified BVH collider
   const collider = mergeGeometries(collideParts, false)!;
@@ -927,5 +1035,6 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     occluders,
     boughMid,
     mudClearing: new Vector3(-6.4, gorgeHeightAt(-6.4, 4.2), 4.2),
+    floraDensity,
   };
 }

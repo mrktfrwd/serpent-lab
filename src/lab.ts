@@ -17,6 +17,8 @@ import { Renderer } from './core/render';
 import { hdrSkyMean, makeEnvSky, makeSky, SKY } from './world/sky';
 import { loadScans, WORLD } from './world/materials';
 import { buildGorgeArena } from './world/gorge';
+import { makeCanopyFall } from './world/fall';
+import { makeFootprints } from './world/prints';
 import { River, riverCenterX, WATER } from './water/river';
 import { WaterWake } from './water/wake';
 import { Titanoboa, type SerpentScenario } from './sim/serpent';
@@ -82,6 +84,13 @@ world.add(studioAmb, studioFill);
 const gorge = await buildGorgeArena();
 world.add(gorge.root);
 fx.add(gorge.motes);
+// leaves and needles drifting down out of the canopy around the walker
+const canopyFall = makeCanopyFall();
+fx.add(canopyFall.mesh);
+const prints = makeFootprints();
+fx.add(prints.mesh);
+let printSide = 1;
+const _pn = new Vector3();
 
 // Dew-beaded orb webs (from ARACHNID LAB's silk) hung between real horsetail stems on the banks
 const orbWebs = (() => {
@@ -161,10 +170,20 @@ const sound = new Soundscape({
 });
 const _sv = new Vector3(), _sf = new Vector3(), _sn = new Vector3(), _sc = new Vector3();
 const walker = new Walker({
-  step: (x, y, z, surf, k) => sound.step(_sv.set(x, y, z), surf, k),
+  step: (x, y, z, surf, k) => {
+    sound.step(_sv.set(x, y, z), surf, k);
+    // wet boot prints pressed into the mud banks (not in the water, not on the leaf litter)
+    if (surf === 'mud' && walker.depth < 0.03 && !walker.swimming) {
+      printSide = -printSide;
+      const e = 0.2;
+      _pn.set(gorge.heightAt(x - e, z) - gorge.heightAt(x + e, z), 2 * e, gorge.heightAt(x, z - e) - gorge.heightAt(x, z + e));
+      prints.add(x, Math.max(gorge.heightAt(x, z), y), z, walker.yaw, printSide, _pn, simTime);
+    }
+  },
   gorge,
   waterY: (x, z) => river.heightAt(x, z, simTime, riverFlow),
   bodies: creatureCaps,
+  flora: gorge.floraDensity,
   stamp: (x, z, r, s, depth, footfall) => {
     if (!waterOn) return;
     wake.stamp(x, z, r, s);
@@ -502,6 +521,9 @@ function drawFrame(dt: number) {
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
   R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+  R.post.uRays.value = walker.active ? 1 : 0;
+  canopyFall.uOn.value = walker.active && !walker.underwater ? 1 : 0;
+  canopyFall.uCam.value.copy(camera.position);
   R.post.uLensWet.value = walker.active && !walker.underwater ? Math.max(0, 1 - walker.sinceSurface / 2.4) ** 1.5 : 0;
 
   // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
@@ -546,10 +568,10 @@ const ndc = new Vector2();
 let dragBtn = -1, lastX = 0, lastY = 0;
 
 // touch in walk mode: left 40 % of the screen is a virtual stick (move), the rest drags the view
-const touch = { stick: -1, sx: 0, sy: 0, look: -1, lx: 0, ly: 0 };
+const touch = { stick: -1, sx: 0, sy: 0, look: -1, lx: 0, ly: 0, t0: 0, travel: 0 };
 function touchDown(e: PointerEvent) {
   if (e.clientX < innerWidth * 0.4 && touch.stick < 0) { touch.stick = e.pointerId; touch.sx = e.clientX; touch.sy = e.clientY; }
-  else if (touch.look < 0) { touch.look = e.pointerId; touch.lx = e.clientX; touch.ly = e.clientY; }
+  else if (touch.look < 0) { touch.look = e.pointerId; touch.lx = e.clientX; touch.ly = e.clientY; touch.t0 = performance.now(); touch.travel = 0; }
   canvas.setPointerCapture(e.pointerId);
 }
 canvas.addEventListener('pointerdown', (e) => {
@@ -574,7 +596,11 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointerup', (e) => {
   if (e.pointerId === touch.stick) { touch.stick = -1; walker.analog.f = walker.analog.s = 0; walker.analog.run = false; }
-  if (e.pointerId === touch.look) touch.look = -1;
+  if (e.pointerId === touch.look) {
+    // a quick tap on the look side (no drag) jumps
+    if (walker.active && performance.now() - touch.t0 < 220 && touch.travel < 12) walker.jump();
+    touch.look = -1;
+  }
   dragBtn = -1; canvas.releasePointerCapture(e.pointerId);
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -588,6 +614,7 @@ canvas.addEventListener('pointermove', (e) => {
       walker.analog.f = Math.max(-1, Math.min(1, -(e.clientY - touch.sy) / 70));
       walker.analog.run = Math.hypot(e.clientX - touch.sx, e.clientY - touch.sy) > 120;
     } else if (e.pointerId === touch.look) {
+      touch.travel += Math.hypot(e.clientX - touch.lx, e.clientY - touch.ly);
       walker.look(-(e.clientX - touch.lx) * 1.4, -(e.clientY - touch.ly) * 1.4); touch.lx = e.clientX; touch.ly = e.clientY;
     }
     return;
@@ -616,7 +643,7 @@ canvas.addEventListener('wheel', (e) => {
 
 // sound starts on the first gesture (browser rule); never in the headless test harness
 if (!TEST) for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.start(), { capture: true });
-const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyQ']);
+const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyQ', 'Space']);
 window.addEventListener('keyup', (e) => { if (walker.active && WALK_KEYS.has(e.code)) walker.key(e.code, false); });
 window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
@@ -710,7 +737,14 @@ ui.innerHTML = `
   <div class="walk-hud">
     <div class="walk-dot"></div>
     <button class="lab-btn walk-exit" id="btn-walk-exit">Exit Walk (V)</button>
-    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Q</b> duck under · <b>Scroll</b> lens · <b>F</b> strike · <b>M</b> sound · <b>Esc</b> release · <b>V</b> exit</div>
+    <button class="lab-btn walk-gear" id="btn-walk-set" title="Walk settings">Settings</button>
+    <div class="walk-set" id="walk-set">
+      <label>Look sensitivity <input type="range" id="ws-sens" min="0.3" max="2.5" step="0.05"><output id="ws-sens-o"></output></label>
+      <label>Head bob <input type="range" id="ws-bob" min="0" max="2" step="0.05"><output id="ws-bob-o"></output></label>
+      <label>Lens (vertical FOV) <input type="range" id="ws-fov" min="20" max="75" step="1"><output id="ws-fov-o"></output></label>
+      <label class="chk"><input type="checkbox" id="ws-inv"> Invert look</label>
+    </div>
+    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>C</b> crouch · <b>Q</b> duck / dive · <b>Scroll</b> lens · <b>M</b> sound · <b>Esc</b> release · <b>V</b> exit</div>
   </div>
   <div class="lab-hint">V: Walk · M: Sound · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
   <aside class="lab-tel">
@@ -756,6 +790,27 @@ $$('[data-shade]').forEach((b) => b.addEventListener('click', () => { applyShade
 $('#btn-strike').addEventListener('click', () => serpent.triggerStrike());
 $('#btn-walk').addEventListener('click', () => setWalk(true));
 $('#btn-walk-exit').addEventListener('click', () => setWalk(false));
+// walk settings (saved between visits)
+{
+  const KEY = 'serpent-lab.walk-settings';
+  try { Object.assign(walker.settings, JSON.parse(localStorage.getItem(KEY) ?? '{}')); } catch { /* keep defaults */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(walker.settings)); } catch { /* private mode */ } };
+  const panel = $('#walk-set');
+  $('#btn-walk-set').addEventListener('click', (e) => { e.stopPropagation(); panel.classList.toggle('open'); if (document.pointerLockElement) document.exitPointerLock(); });
+  const bind = (id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) => {
+    const inp = $(`#${id}`) as HTMLInputElement, out = $(`#${id}-o`);
+    const show = () => { inp.value = String(get()); out.textContent = fmt(get()); };
+    inp.addEventListener('input', () => { set(+inp.value); out.textContent = fmt(+inp.value); save(); });
+    panel.addEventListener('pointerenter', show);
+    show();
+  };
+  bind('ws-sens', () => walker.settings.sens, (v) => { walker.settings.sens = v; }, (v) => `${v.toFixed(2)}x`);
+  bind('ws-bob', () => walker.settings.bob, (v) => { walker.settings.bob = v; }, (v) => (v < 0.01 ? 'off' : `${v.toFixed(2)}x`));
+  bind('ws-fov', () => Math.round(walker.fov), (v) => { walker.fov = v; }, (v) => `${Math.round(v)} deg`);
+  const inv = $('#ws-inv') as HTMLInputElement;
+  inv.checked = walker.settings.invertY;
+  inv.addEventListener('change', () => { walker.settings.invertY = inv.checked; save(); });
+}
 $('#btn-struggle').addEventListener('click', () => {
   if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
   prey.triggerStruggle();
@@ -970,8 +1025,9 @@ const labApi = {
     drawFrame(1 / 60);
     return walker.state();
   },
-  walkInput(inp: { f?: number; s?: number; run?: boolean; crouch?: boolean; duck?: boolean; fov?: number; yaw?: number; pitch?: number }) {
+  walkInput(inp: { f?: number; s?: number; run?: boolean; crouch?: boolean; duck?: boolean; fov?: number; yaw?: number; pitch?: number; jump?: boolean }) {
     Object.assign(walker.input, { f: inp.f ?? 0, s: inp.s ?? 0, run: !!inp.run, crouch: !!inp.crouch, duck: !!inp.duck });
+    if (inp.jump) walker.jump();
     if (inp.fov !== undefined) walker.fov = inp.fov;
     if (inp.yaw !== undefined) walker.yaw = inp.yaw;
     if (inp.pitch !== undefined) walker.pitch = inp.pitch;
@@ -979,17 +1035,22 @@ const labApi = {
   /** advance sim + walker together (renders every 6th frame), returning the worst body penetration seen */
   walkStep(sec: number) {
     const n = Math.max(1, Math.round(sec * 60));
-    let pen = 0, minEye = 9, maxEye = 0, maxDepth = 0;
+    let pen = 0, minEye = 9, maxEye = 0, maxDepth = 0, swam = 0, minEyeWater = 9, maxFeetY = -99;
     for (let i = 0; i < n; i++) {
       stepSim(1 / 60, false);
       if (i === n - 1 || (i % 6) === 0) drawFrame(1 / 60); else { walker.update(1 / 60); }
       pen = Math.max(pen, walker.penetration());
       const st = walker.state();
       minEye = Math.min(minEye, st.eyeAboveGround); maxEye = Math.max(maxEye, st.eyeAboveGround); maxDepth = Math.max(maxDepth, st.depth);
+      maxFeetY = Math.max(maxFeetY, st.feet[1]);
+      if (st.swimming) { swam++; if (!walker.input.duck) minEyeWater = Math.min(minEyeWater, st.eyeAboveWater); }
     }
-    return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth };
+    return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth, swamSec: +(swam / 60).toFixed(2), minEyeWater, maxFeetY };
   },
   walkState() { return walker.state(); },
+  understory() { return gorge.root.userData.understory; },
+  /** review: show / hide every object with this name in any scene */
+  setVisible(name: string, on: boolean) { let n = 0; for (const sc of [world, water, fx]) sc.traverse((o) => { if (o.name === name) { o.visible = on; n++; } }); drawFrame(1 / 60); return n; },
   webs() { return orbWebs.group.children.length ? (orbWebs as unknown as { centres?: number[][] }).centres ?? [] : []; },
   walkMap(res = 0.25) { return walker.reachMap(WALK_SPAWN.x, WALK_SPAWN.z, res); },
   stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
@@ -1046,4 +1107,4 @@ const labApi = {
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
 Object.assign(window as unknown as Record<string, unknown>, { __sound: sound });
-if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __walker: walker, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });

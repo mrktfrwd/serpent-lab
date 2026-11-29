@@ -302,37 +302,79 @@ check('serpent/no NaN black pixels on ambush strike', nanPx === 0, { blackPx: na
 // Hunt: after the bite the skull stays latched (no spinning / jitter): angular speed and head speed through the wrap
 const head = await page.evaluate(() => {
   const L = window.__lab, S = window.__serpent; L.scenario('ambush_hunt', true); L.simOnly(2);
-  const Q = S.headGroup.quaternion; let pq = Q.clone(), pp = S.pos[0].clone(), w = 0, v = 0, wt = 0;
+  const Q = S.headGroup.quaternion; let pq = Q.clone(), pp = S.pos[0].clone(), w = 0, v = 0, wt = 0, neck = 0;
   for (let i = 0; i < 60 * 12; i++) {
     L.simOnly(1 / 60);
     const ww = 2 * Math.acos(Math.min(1, Math.abs(pq.dot(Q)))) * 57.2958 * 60, vv = S.pos[0].distanceTo(pp) * 60;
-    if (S.time > S.huntStrikeT + 0.5) { if (ww > w) { w = ww; wt = S.time; } v = Math.max(v, vv); }
+    if (S.time > S.huntStrikeT + 0.5) {
+      if (ww > w) { w = ww; wt = S.time; } v = Math.max(v, vv);
+      // skull on the neck: angle between the skull's forward axis and joint 1 -> 0
+      const f = { x: 0, y: 0, z: 1 }, q = Q;
+      const fx = 2 * (q.x * q.z + q.w * q.y), fy = 2 * (q.y * q.z - q.w * q.x), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
+      const nx = S.pos[0].x - S.pos[1].x, ny = S.pos[0].y - S.pos[1].y, nz = S.pos[0].z - S.pos[1].z, nl = Math.hypot(nx, ny, nz);
+      void f; neck = Math.max(neck, Math.acos(Math.max(-1, Math.min(1, (fx * nx + fy * ny + fz * nz) / nl))) * 57.2958);
+    }
     pq = Q.clone(); pp = S.pos[0].clone();
   }
-  return { maxDegPerS: Math.round(w), at: +wt.toFixed(2), maxHeadMps: +v.toFixed(2) };
+  return { maxDegPerS: Math.round(w), at: +wt.toFixed(2), maxHeadMps: +v.toFixed(2), maxSkullNeckDeg: +neck.toFixed(1) };
 });
 check('serpent/ambush_hunt skull latched on the bite: no spin or jitter through the wrap (< 600 deg/s, < 2 m/s)', head.maxDegPerS < 600 && head.maxHeadMps < 2, head);
+check('serpent/ambush_hunt skull stays on the neck after the bite (< 40 deg skull vs neck; was ~130: head looked torn off)', head.maxSkullNeckDeg < 40, head);
 
-// Walk mode: a body that never passes through the gorge, trunks or creatures; eye height held; the deep channel stops you
+// Walk mode: a body that never passes through the gorge, trunks or creatures; eye height held; swim across the deep
+// channel with the head out; jumps; the walkable map never shrinks or splits
 const walk = await page.evaluate(() => {
   const L = window.__lab; const runs = {};
   const go = (name, sc, at, inp, sec, simT = 0) => { L.scenario(sc, true); if (simT) L.simOnly(simT); L.walk(true, at); L.walkInput(inp); runs[name] = L.walkStep(sec); L.walkInput({}); };
   go('intoCypress', 'bough_coil', { x: -5.6, z: 3.5, yaw: 0, pitch: 0 }, { f: 1 }, 5);
-  go('intoRiver', 'bough_coil', { x: -6.5, z: -6, yaw: -Math.PI / 2, pitch: 0 }, { f: 1, run: true }, 8);
+  go('acrossRiver', 'bough_coil', { x: -6.5, z: -6, yaw: -Math.PI / 2, pitch: 0 }, { f: 1, run: true }, 16);
   go('intoConstriction', 'prey_constriction', { x: -8.6, z: 4.4, yaw: -Math.PI / 2, pitch: 0 }, { f: 1 }, 5);
   go('crouchHunt', 'ambush_hunt', { x: -8.6, z: 8.8, yaw: 2.6, pitch: 0 }, { f: 1, crouch: true }, 4, 12);
   go('upTheBank', 'bough_coil', { x: 4, z: 2, yaw: -Math.PI / 2, pitch: 0 }, { f: 1, run: true }, 8);
+  go('throughForest', 'bough_coil', { x: -16, z: -20, yaw: Math.PI * 0.85, pitch: 0 }, { f: 1, run: true }, 10);
+  // jump in place
+  L.scenario('bough_coil', true); L.walk(true, { x: -9.2, z: 8.8, yaw: 0 }); L.walkStep(0.3);
+  const y0 = L.walkState().feet[1]; L.walkInput({ jump: true }); L.walkStep(1 / 60); L.walkInput({});
+  const j = L.walkStep(1.2); runs.jump = { ...j, apex: +(j.maxFeetY - y0).toFixed(3) };
+  // deadfall: square at a fallen log without and with a jump
+  const lg = L.understory().logSpots[0], nx = Math.sin(lg.yaw), nz = Math.cos(lg.yaw), yaw = Math.atan2(nx, nz);
+  const sx = lg.x + nx * 2.2, sz = lg.z + nz * 2.2;
+  L.walk(true, { x: sx, z: sz, yaw }); L.walkInput({ f: 1 }); const a = L.walkStep(3); L.walkInput({});
+  L.walk(true, { x: sx, z: sz, yaw }); L.walkInput({ f: 1 }); L.walkStep(1.0); L.walkInput({ f: 1, jump: true }); L.walkStep(1 / 60);
+  L.walkInput({ f: 1 }); const b = L.walkStep(2.2); L.walkInput({});
+  const side = (r) => (r.feet[0] - lg.x) * nx + (r.feet[2] - lg.z) * nz;
+  runs.logBlocked = { ...a, side: +side(a).toFixed(2) }; runs.logJumped = { ...b, side: +side(b).toFixed(2), top: lg.top };
   L.walk(false);
   return runs;
 });
 const wPen = Math.max(...Object.values(walk).map((r) => r.pen));
-const wEye = Object.entries(walk).filter(([k]) => k !== 'crouchHunt').map(([, r]) => r);
-check('walk/body never inside the gorge mesh, trunks or creatures (pen < 0.02 m)', wPen < 0.02, Object.fromEntries(Object.entries(walk).map(([k, r]) => [k, r.pen])));
+const standing = ['intoCypress', 'intoConstriction', 'upTheBank', 'throughForest'];
+check('walk/body never inside the gorge mesh, trunks, logs or creatures (pen < 0.02 m)', wPen < 0.02, Object.fromEntries(Object.entries(walk).map(([k, r]) => [k, r.pen])));
 check('walk/eye height held (standing 1.5-1.75 m end of each walk, crouched ~0.95 m)',
-  wEye.every((r) => r.eyeAboveGround > 1.5 && r.eyeAboveGround < 1.75) && Math.abs(walk.crouchHunt.eyeAboveGround - 0.95) < 0.1,
+  standing.every((k) => walk[k].eyeAboveGround > 1.5 && walk[k].eyeAboveGround < 1.75) && Math.abs(walk.crouchHunt.eyeAboveGround - 0.95) < 0.1,
   Object.fromEntries(Object.entries(walk).map(([k, r]) => [k, r.eyeAboveGround])));
-check('walk/deep channel stops the walker (wading depth <= 0.95 m)', walk.intoRiver.maxDepth <= 0.95 && walk.intoRiver.maxDepth > 0.2, { maxDepth: walk.intoRiver.maxDepth, feet: walk.intoRiver.feet });
-check('walk/moves (not stuck) and never NaN', Object.values(walk).every((r) => r.feet.every(Number.isFinite)) && walk.upTheBank.speed > 0.3, { upTheBank: walk.upTheBank.feet, speed: walk.upTheBank.speed });
+check('walk/swims the deep channel, head out (>= 0.15 m), and climbs out on the far bank', walk.acrossRiver.swamSec > 1 && walk.acrossRiver.minEyeWater >= 0.15 && walk.acrossRiver.feet[0] > 4 && !walk.acrossRiver.swimming,
+  { swamSec: walk.acrossRiver.swamSec, minEyeWater: walk.acrossRiver.minEyeWater, end: walk.acrossRiver.feet });
+check('walk/jump: ~0.6 m apex, lands', walk.jump.apex > 0.5 && walk.jump.apex < 0.7 && !walk.jump.air, { apex: walk.jump.apex });
+check('walk/deadfall stops a walk and a jump gets you onto / over it', walk.logBlocked.side > 0.05 && walk.logJumped.side < -0.3,
+  { blockedAt: walk.logBlocked.side, jumpedTo: walk.logJumped.side, top: walk.logJumped.top });
+check('walk/moves (not stuck) and never NaN', Object.values(walk).every((r) => r.feet.every(Number.isFinite)) && walk.upTheBank.speed > 0.3 && walk.throughForest.speed > 0.5, { upTheBank: walk.upTheBank.speed, throughForest: walk.throughForest.speed });
+const wmap = await page.evaluate(() => {
+  const m = window.__lab.walkMap(0.4), c = [0, 0, 0, 0, 0, 0];
+  for (const v of m.code) c[v]++;
+  // cut-off islands (standable but unreachable) by connected component
+  const seen = new Uint8Array(m.code.length); let worst = 0;
+  for (let s = 0; s < m.code.length; s++) {
+    if (m.code[s] !== 2 || seen[s]) continue;
+    const q = [s]; seen[s] = 1; let n = 0;
+    while (q.length) { const k = q.pop(); n++; const i = k % m.nx, j = (k / m.nx) | 0;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= m.nx || jj >= m.nz) continue; const nn = jj * m.nx + ii; if (m.code[nn] === 2 && !seen[nn]) { seen[nn] = 1; q.push(nn); } } }
+    worst = Math.max(worst, n);
+  }
+  const a = m.res * m.res;
+  return { foot: Math.round(c[1] * a), swim: Math.round(c[5] * a), cutOff: Math.round(c[2] * a), largestIsland: +(worst * a).toFixed(1) };
+});
+check('walk/map: >= 3000 m2 reachable on foot + swimming, no cut-off island > 4 m2', wmap.foot + wmap.swim >= 3000 && wmap.largestIsland <= 4, wmap);
 
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 

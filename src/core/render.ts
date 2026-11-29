@@ -18,6 +18,7 @@ import {
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
 import { WATER, RIVER_HEIGHT_GLSL } from '../water/river';
+import { CANOPY_GOBO_GLSL } from '../world/materials';
 
 const FSQ_VS = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -133,6 +134,7 @@ export class Renderer {
       uExposure: { value: 1.02 }, uLookPow: { value: 1.0 }, uLookSat: { value: 1.38 }, uSharp: { value: 0.65 },
       uFogStart: { value: 7.5 }, uFogDens: { value: 0.021 },
       uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 }, uLensWet: { value: 0 },
+      uRays: { value: 0 },
     };
     this.compM = fs(COMPOSITE, { ...this.post, ...SKY, ...WATER });
     this.compM.toneMapped = false;
@@ -437,7 +439,7 @@ const COMPOSITE = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D tC, tD, tDof, tBloom, tShaft;
 uniform mat4 uInvProj, uCamWorld; uniform vec3 uCamPos2; uniform vec2 uPx;
-uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt, uLensWet;
+uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt, uLensWet, uRays;
 
 vec3 sw_agx(vec3 color){
   const mat3 toRec2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
@@ -457,6 +459,33 @@ vec3 sw_agx(vec3 color){
 }
 ${SKY_GLSL}
 ${RIVER_HEIGHT_GLSL}
+${CANOPY_GOBO_GLSL}
+/**
+ * Crepuscular rays through the canopy: single scattering of the sun along the view ray, lit wherever the same canopy
+ * gobo that throws the sunflecks on the floor lets light through (so every shaft lands on a fleck), in a mist that
+ * thickens toward the ground. Marched to the first surface (max 30 m), jittered per pixel.
+ */
+vec3 sl_canopyRays(vec3 ro, vec3 rd, float dist){
+  float tMax = min(dist, 30.0);
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uT * 0.618);
+  float acc = 0.0;
+  const int N = 12;
+  for (int i = 0; i < N; i++){
+    float t = tMax * (float(i) + j) / float(N);
+    vec3 q = ro + rd * t;
+    if (q.y > 16.0) continue;                                       // above the crowns: no shafts
+    float g = sw_canopyGobo(q, uSunDir, uT);
+    // open-gap haze is broad and soft; under the closed canopy only the fleck holes carry light
+    float lit = smoothstep(0.80, 1.10, g);
+    float dens = 0.35 + 0.65 * exp(-max(q.y - uLevel - 0.4, 0.0) * 0.16);   // mist layered by height
+    acc += lit * dens * smoothstep(0.0, 1.5, t);                    // not in the eye
+  }
+  acc *= tMax / float(N);
+  float mu = dot(rd, uSunDir);
+  float hg = (1.0 - 0.36) / pow(1.0 + 0.36 - 1.2 * mu, 1.5);          // forward-scattering lobe (g = 0.6)
+  float ph = 0.22 + 0.78 * hg * 0.25;
+  return vec3(1.0, 0.80, 0.52) * acc * ph * 0.016;
+}
 vec3 worldAt(vec2 uv, float d){ vec4 c = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); vec3 v = c.xyz / c.w; return (uCamWorld * vec4(v, 1.0)).xyz; }
 float viewZ(float d){ vec4 c = uInvProj * vec4(0.0, 0.0, d * 2.0 - 1.0, 1.0); return -c.z / c.w; }
 
@@ -518,7 +547,8 @@ void main(){
     }
     uw += vec3(0.20, 0.17, 0.10) * motes * (0.4 + 0.6 * uSunAmt);
     col = mix(col, uw, under);
-  } else if (d < 1.0) {
+  }
+  if (under < 0.001 && d < 1.0) {
     float hk = exp(-max(wp.y - uLevel, 0.0) * 0.13);
     float fog = 1.0 - exp(-max(dist - uFogStart, 0.0) * uFogDens * (0.48 + 0.65 * hk));
     float sd = max(dot(rd, uSunDir), 1e-4);
@@ -533,6 +563,8 @@ void main(){
     float streak = 0.62 + 0.38 * sin(perp.x * 0.95 - perp.y * 0.45 + 1.2);
     col += vec3(0.32, 0.22, 0.10) * beam * streak * uBreak * uSunAmt * 0.58;
   }
+  // shafts in front of the fog (sky pixels too: marched to 30 m)
+  if (under < 0.001 && uRays > 0.01) col += sl_canopyRays(uCamPos2, rd, dist) * uRays * uSunAmt * uBreak;
 
   if (uLensWet > 0.01) {
     // water on the lens after surfacing: sparse, irregular droplets (out of focus: soft, blurred refraction), the larger

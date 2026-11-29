@@ -1,7 +1,8 @@
 /**
  * Walkability review: node tools/walk_map.mjs [out.png] [res=0.25]
  * Top-down orthographic render of the gorge with the walker's reachability overlaid (BFS from the bank spawn):
- * green = reachable, red = standable but cut off, blue = deep water, orange = too steep, black = solid.
+ * green = reachable on foot, light blue = reachable swimming, red = standable but cut off, blue = deep water not
+ * reached, orange = too steep, black = solid.
  * Prints the area of each class.
  */
 import puppeteer from 'puppeteer-core';
@@ -14,9 +15,9 @@ const p = await b.newPage(); await p.setViewport({ width: 1000, height: 1000 });
 await p.goto(`${process.env.URL ?? 'http://localhost:4210/'}?test&clean=1`, { waitUntil: 'load', timeout: 120000 });
 await p.waitForFunction('window.__lab && window.__lab.ready', { timeout: 120000 });
 const m = await p.evaluate((res) => window.__lab.walkMap(res), +res);
-const counts = [0, 0, 0, 0, 0]; for (const c of m.code) counts[c]++;
+const counts = [0, 0, 0, 0, 0, 0]; for (const c of m.code) counts[c]++;
 const a = (n) => (n * m.res * m.res).toFixed(0) + ' m2';
-console.log(`grid ${m.nx}x${m.nz} @ ${m.res} m: reachable ${a(counts[1])} · cut off ${a(counts[2])} · deep ${a(counts[3])} · steep ${a(counts[4])} · solid ${a(counts[0])}`);
+console.log(`grid ${m.nx}x${m.nz} @ ${m.res} m: reachable ${a(counts[1])} on foot + ${a(counts[5])} swimming · cut off ${a(counts[2])} · deep unreached ${a(counts[3])} · steep ${a(counts[4])} · solid ${a(counts[0])}`);
 // cut-off islands (connected components of code 2) larger than 1 m2
 const seen = new Uint8Array(m.code.length); const islands = [];
 for (let s = 0; s < m.code.length; s++) {
@@ -29,7 +30,7 @@ for (let s = 0; s < m.code.length; s++) {
 islands.sort((x, y) => y.m2 - x.m2);
 console.log('cut-off islands > 1 m2:', JSON.stringify(islands.slice(0, 12)));
 // overlay image (PPM), z up = north
-const W = m.nx, H = m.nz, col = [[20, 20, 20], [70, 200, 90], [230, 60, 60], [50, 110, 230], [240, 150, 40]];
+const W = m.nx, H = m.nz, col = [[20, 20, 20], [70, 200, 90], [230, 60, 60], [50, 110, 230], [240, 150, 40], [110, 190, 240]];
 const buf = Buffer.alloc(W * H * 3);
 for (let k = 0; k < H; k++) for (let i = 0; i < W; i++) { const c = col[m.code[k * W + i]]; const o = ((H - 1 - k) * W + i) * 3; buf[o] = c[0]; buf[o + 1] = c[1]; buf[o + 2] = c[2]; }
 const ppm = out.replace(/\.png$/, '.ppm');

@@ -1,0 +1,89 @@
+/**
+ * Canopy fall (walk-mode life pass): leaves and needle clusters drifting down out of the canopy around the viewer.
+ * A 26 x 12 x 26 m box of ~220 flakes that wraps around the camera (so the fall never runs out), each one fluttering
+ * (pendulum sway + tumble, falling at 0.35-0.8 m/s), double-sided, lit by the sky and brighter where it crosses the
+ * same canopy gobo that throws the sunflecks and shafts. Drawn opaque with an alpha cut so the post fog / DoF treat
+ * them like the rest of the scene.
+ */
+import { BufferAttribute, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, ShaderMaterial, Vector3 } from 'three';
+import { CANOPY_GOBO_GLSL, WORLD } from './materials';
+import { NOISE_GLSL } from './sky';
+
+export function makeCanopyFall(count = 220) {
+  const g = new InstancedBufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const seed = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const h = (k: number) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
+    seed.set([h(1), h(2), h(3), h(4)], i * 4);
+  }
+  g.setAttribute('aSeed', new InstancedBufferAttribute(seed, 4));
+  g.instanceCount = count;
+  const uCam = { value: new Vector3() };
+  const uOn = { value: 0 };
+  const mat = new ShaderMaterial({
+    side: DoubleSide,
+    uniforms: { uTime: WORLD.uTime, uSunDir: WORLD.uSunDir, uSunAmt: WORLD.uSunAmt, uCam, uOn },
+    vertexShader: /* glsl */ `
+      uniform float uTime, uOn; uniform vec3 uCam;
+      attribute vec4 aSeed;
+      varying vec2 vQ; varying vec3 vW; varying float vKind; varying float vFace;
+      const vec3 BOX = vec3(26.0, 12.0, 26.0);
+      void main(){
+        float t = uTime;
+        float fall = 0.35 + 0.45 * aSeed.w;
+        // base cell position, falling, wrapped into a box centred on the camera (y: from 9 m above the eye down to 3 m below)
+        vec3 p0 = aSeed.xyz * BOX;
+        p0.y -= t * fall;
+        vec3 rel = mod(p0 - uCam + vec3(BOX.x * 0.5, 3.0, BOX.z * 0.5), BOX) - vec3(BOX.x * 0.5, 3.0, BOX.z * 0.5);
+        vec3 c = uCam + rel;
+        // flutter: pendulum sway and a slow drift with the air
+        float ph = t * (1.6 + aSeed.x * 1.4) + aSeed.y * 40.0;
+        c.x += sin(ph) * 0.28 + sin(t * 0.21 + aSeed.z * 9.0) * 0.6;
+        c.z += cos(ph * 0.83) * 0.22;
+        // tumble: the flake's plane rotates (needle clusters spin faster)
+        vKind = step(0.55, aSeed.z);
+        float a1 = ph * (vKind > 0.5 ? 2.2 : 0.9), a2 = t * 0.7 + aSeed.x * 6.0;
+        vec2 q = position.xy;
+        vQ = q;
+        float sz = vKind > 0.5 ? 0.06 : (0.05 + 0.04 * aSeed.y);
+        vec3 ax = vec3(cos(a2), 0.0, sin(a2));
+        vec3 ay = normalize(vec3(-sin(a2) * sin(a1), cos(a1), cos(a2) * sin(a1)));
+        vec3 wp = c + (ax * q.x * (vKind > 0.5 ? 0.35 : 0.75) + ay * q.y * 1.3) * sz;
+        vW = wp;
+        vFace = abs(dot(normalize(cross(ax, ay)), normalize(uCam - wp)));
+        // fade near the box edges (no popping) and right at the eye
+        float r = length(rel.xz) / (BOX.x * 0.5);
+        float keep = (1.0 - smoothstep(0.75, 1.0, r)) * smoothstep(1.2, 2.4, length(rel)) * uOn;
+        gl_Position = projectionMatrix * viewMatrix * vec4(mix(uCam - vec3(0.0, 100.0, 0.0), wp, step(0.01, keep)), 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime, uSunAmt; uniform vec3 uSunDir;
+      varying vec2 vQ; varying vec3 vW; varying float vKind; varying float vFace;
+      #ifndef SW_NOISE
+      #define SW_NOISE
+      ${NOISE_GLSL}
+      #endif
+      ${CANOPY_GOBO_GLSL}
+      void main(){
+        vec2 q = vQ * 2.0;
+        // leaf: pointed oval; needle cluster: a few thin strands
+        float leaf = abs(q.x) / max(0.08, 1.0 - q.y * q.y) * 1.3;
+        float needles = abs(fract(q.x * 2.5 + q.y * 0.4) - 0.5) * 3.5;
+        float m = vKind > 0.5 ? needles : leaf;
+        if (m > 1.0) discard;
+        float sh = fract(sin(dot(floor(vW.xz * 3.0), vec2(12.9898, 78.233))) * 43758.5453);
+        vec3 albedo = vKind > 0.5 ? vec3(0.10, 0.075, 0.035) : mix(vec3(0.12, 0.075, 0.030), vec3(0.11, 0.12, 0.040), sh);
+        float gobo = sw_canopyGobo(vW, uSunDir, uTime);
+        vec3 sky = vec3(0.30, 0.34, 0.33) * (0.6 + 0.4 * vFace);
+        vec3 sun = vec3(1.0, 0.85, 0.6) * 2.2 * uSunAmt * smoothstep(0.75, 1.1, gobo) * (0.35 + 0.65 * vFace);
+        // thin leaves glow when backlit
+        gl_FragColor = vec4(albedo * (sky + sun) + albedo * sun * 0.6 * (1.0 - vFace), 1.0);
+      }`,
+  });
+  const mesh = new Mesh(g, mat);
+  mesh.frustumCulled = false;
+  mesh.name = 'CanopyFall';
+  return { mesh, uCam, uOn };
+}

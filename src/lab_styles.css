@@ -169,3 +169,14 @@ html, body {
   background: rgba(232, 237, 230, 0.55); box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
 }
 #c.walk { cursor: crosshair; }
+.walk-gear { position: absolute; top: 14px; right: 128px; pointer-events: auto; }
+.walk-set {
+  display: none; position: absolute; top: 52px; right: 14px; width: 248px; padding: 12px 14px; gap: 10px;
+  background: rgba(8, 13, 10, 0.78); border: 1px solid var(--line); backdrop-filter: blur(10px); pointer-events: auto;
+  color: var(--ink); font-size: 11px; letter-spacing: .04em;
+}
+.walk-set.open { display: grid; }
+.walk-set label { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
+.walk-set label input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--amber); }
+.walk-set label output { grid-row: 1; grid-column: 2; color: var(--amber); font-variant-numeric: tabular-nums; }
+.walk-set label.chk { display: flex; gap: 8px; }

@@ -7,7 +7,7 @@ Upgrades over M4 (matching docs/art/frames/A1.jpg, B1.jpg, C1.jpg, F1.jpg):
   - Preserves exact cypress_path.json trunk & bough spline coordinates so Titanoboa climb/coil math stays calibrated!
   - Relative derived output paths
 
-Run: /Users/joeasare/.local/bin/blender -b -P tools/blender/cypress.py
+Run: /Users/joeasare/.local/bin/blender -b -P tools/blender/cypress.py [-- cypress|log]
 """
 import json
 import math
@@ -25,6 +25,37 @@ ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 OUT_DIR = os.path.join(ROOT_DIR, "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
 rng = random.Random(60000000)
+
+
+# --- the gorge terrain (port of gorgeHeightAt in src/world/gorge.ts; near the cypress the river bends do not apply)
+CYP_WORLD = (-5.6, 0.25, -1.8)
+
+
+def _ss(e0, e1, x):
+    t = max(0.0, min(1.0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+
+
+def terrain_world(x, z):
+    cx = 1.65 * math.sin(z * 0.085) + 0.65 * math.cos(z * 0.045)
+    sl = 1.65 * 0.085 * math.cos(z * 0.085) - 0.65 * 0.045 * math.sin(z * 0.045)
+    adx = abs((x - cx) / math.sqrt(1 + sl * sl))
+    hw = 4.9
+    bankT = _ss(hw * 0.42, hw * 1.28, adx)
+    ridgeT = _ss(hw * 1.15, 22.0, adx)
+    y = -1.32 + bankT * 1.95 + ridgeT * 4.8
+    shoal = math.exp(-(((z - 8.2) / 4.6) ** 2)) * math.exp(-((((x - cx) + 1.4) / 5.2) ** 2))
+    y += shoal * 0.84
+    y += _ss(-24, -40, z) * (2.6 + math.sin(x * 0.16) * 1.2) * _ss(0.15, 0.85, bankT)
+    clearK = 1 - _ss(1.2, 4.4, math.hypot(x + 6.4, z - 4.2))
+    y = y * (1 - clearK * 0.65) + 0.24 * (clearK * 0.65)
+    undul = math.sin(x * 0.28 + z * 0.19) * 0.22 + math.cos(x * 0.54 - z * 0.41) * 0.11 + math.sin(x * 1.15 + z * 0.92) * 0.045
+    return y + undul * (0.35 + 0.65 * bankT)
+
+
+def ground_local(bx, by):
+    """terrain height in the cypress's Blender frame (glTF y-up: world X = x, world Z = -y)"""
+    return terrain_world(bx + CYP_WORLD[0], -by + CYP_WORLD[2]) - CYP_WORLD[1]
 
 
 def clear_scene():
@@ -53,7 +84,7 @@ def catmull_rom(pts, segs):
     return res
 
 
-def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, bark_amp=0.04, cap_end=True, twist=0.35, ridge_freq=14.0):
+def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, bark_amp=0.04, cap_end=True, twist=0.35, ridge_freq=14.0, cap_start=False):
     """Sweep a deeply furrowed, fluted organic bark tube along a 3D spine."""
     n = len(spine)
     rings = []
@@ -93,6 +124,15 @@ def add_organic_tube(bm, spine, radii, ring_n=20, flute_amp=0.0, flute_freq=6, b
             jn = (j + 1) % ring_n
             try:
                 bm.faces.new((rA[j], rA[jn], rB[jn], rB[j]))
+            except ValueError:
+                pass
+    if cap_start and len(rings) > 0:
+        c0 = bm.verts.new(spine[0] - (spine[1] - spine[0]).normalized() * radii[0] * 0.2)
+        first = rings[0]
+        for j in range(ring_n):
+            jn = (j + 1) % ring_n
+            try:
+                bm.faces.new((first[jn], first[j], c0))
             except ValueError:
                 pass
     if cap_end and len(rings) > 0:
@@ -176,8 +216,20 @@ def bake_ao_and_moss(obj, moss_bias=0.0):
 
 
 def build_cypress():
+    """
+    v2 (29 Nov 2026, walk mode: "the lower part does not seem connected to the base"): every part (trunk, boughs,
+    buttress roots, knees) used to be a separate open tube pushed into the trunk, so the buttresses read as slabs leaning
+    on it with hard seams. Now each part is its own closed tube, the set is fused into one watertight surface (voxel
+    remesh), and only the junctions (where a vertex lies near two different parts) are smoothed into fillets, so the
+    buttresses flare out of the trunk and the boughs grow out of it. Splines and radii are unchanged (physics).
+    """
     clear_scene()
-    bm = bmesh.new()
+    parts = []          # (group, bmesh)
+
+    def new_part(group):
+        b = bmesh.new()
+        parts.append((group, b))
+        return b
 
     # 1. Massive fluted ancient cypress trunk (identical spline -> identical physics!)
     trunk_ctrl = [
@@ -195,7 +247,7 @@ def build_cypress():
         flare = 1.15 * ((1.0 - min(1.0, u * 3.1)) ** 2.1)
         r = 0.96 * (1.0 - 0.48 * u) + flare
         trunk_rad.append(r)
-    add_organic_tube(bm, trunk_pts, trunk_rad, ring_n=32, flute_amp=0.28, flute_freq=7, bark_amp=0.062, cap_end=True, twist=0.48)
+    add_organic_tube(new_part("trunk"), trunk_pts, trunk_rad, ring_n=32, flute_amp=0.15, flute_freq=7, bark_amp=0.062, cap_end=True, twist=0.48, cap_start=True)
 
     # 2. Hero climbable overhanging river bough (higher res + gnarlier split bark ridges for B1 & C1 macro!)
     bough_ctrl = [
@@ -212,7 +264,7 @@ def build_cypress():
     # Render mesh uses denser 16-subdivision spine + 32 radial segments for razor-crisp close-up bark relief!
     bough_pts_hi = catmull_rom(bough_ctrl, 16)
     bough_rad_hi = [0.62 * (1.0 - 0.72 * (i / (len(bough_pts_hi) - 1)) ** 0.85) for i in range(len(bough_pts_hi))]
-    add_organic_tube(bm, bough_pts_hi, bough_rad_hi, ring_n=32, flute_amp=0.09, flute_freq=6, bark_amp=0.056, cap_end=True, twist=0.75, ridge_freq=18.0)
+    add_organic_tube(new_part("bough"), bough_pts_hi, bough_rad_hi, ring_n=32, flute_amp=0.09, flute_freq=6, bark_amp=0.056, cap_end=True, twist=0.75, ridge_freq=18.0, cap_start=True)
 
     # Sub-branch forking off the hero bough
     fork_ctrl = [
@@ -222,7 +274,7 @@ def build_cypress():
     ]
     fork_pts = catmull_rom(fork_ctrl, 8)
     fork_rad = [0.24 * (1.0 - 0.72 * (i / (len(fork_pts) - 1))) for i in range(len(fork_pts))]
-    add_organic_tube(bm, fork_pts, fork_rad, ring_n=14, flute_amp=0.05, flute_freq=4, bark_amp=0.030, cap_end=True)
+    add_organic_tube(new_part("fork"), fork_pts, fork_rad, ring_n=14, flute_amp=0.05, flute_freq=4, bark_amp=0.030, cap_end=True, cap_start=True)
 
     # 3. Secondary upper canopy boughs
     canopy_defs = [
@@ -231,10 +283,10 @@ def build_cypress():
         ([Vector((-0.3, -0.1, 8.2)), Vector((-3.1, 1.6, 10.4)), Vector((-5.8, 3.2, 12.2))], 0.34),
         ([Vector((-0.2, -0.1, 7.2)), Vector((1.6, -2.8, 9.4)), Vector((3.2, -5.2, 11.4))], 0.30),
     ]
-    for ctrl, r_start in canopy_defs:
+    for ci, (ctrl, r_start) in enumerate(canopy_defs):
         pts = catmull_rom(ctrl, 6)
         rads = [r_start * (1.0 - 0.76 * (i / (len(pts) - 1))) for i in range(len(pts))]
-        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.06, flute_freq=4, bark_amp=0.032, cap_end=True)
+        add_organic_tube(new_part(f"limb{ci}"), pts, rads, ring_n=16, flute_amp=0.06, flute_freq=4, bark_amp=0.032, cap_end=True, cap_start=True)
 
     # 4. Seven gnarled buttress roots plunging down the bank & into the river edge
     root_angles = [-0.25, 0.35, 0.98, 1.72, 2.55, 3.45, 4.65]
@@ -242,15 +294,22 @@ def build_cypress():
         reach = 3.5 + (idx % 3) * 0.95
         ca, sa = math.cos(ang), math.sin(ang)
         wiggle = (1 if idx % 2 == 0 else -1) * 0.48
+        # the roots run out over the ground (half-buried toward the tip) instead of diving into it: on the uphill side
+        # the old fixed heights sliced them off at the slope as flat-topped stumps
+        x1, y1 = ca * (reach * 0.42) - sa * wiggle * 0.3, sa * (reach * 0.42) + ca * wiggle * 0.3
+        x2, y2 = ca * (reach * 0.78) + sa * wiggle * 0.5, sa * (reach * 0.78) - ca * wiggle * 0.5
+        x3, y3 = ca * reach, sa * reach
         ctrl = [
-            Vector((ca * 0.75, sa * 0.75, 2.20 + (idx % 2) * 0.35)),
-            Vector((ca * (reach * 0.42) - sa * wiggle * 0.3, sa * (reach * 0.42) + ca * wiggle * 0.3, 0.72)),
-            Vector((ca * (reach * 0.78) + sa * wiggle * 0.5, sa * (reach * 0.78) - ca * wiggle * 0.5, -0.18)),
-            Vector((ca * reach, sa * reach, -1.05)),
+            # start inside the trunk (it used to start just outside it at 2.2 m, a capped sleeve standing proud)
+            Vector((ca * 0.25, sa * 0.25, 2.45 + (idx % 2) * 0.3)),
+            Vector((ca * 0.95, sa * 0.95, 1.35 + (idx % 2) * 0.2)),
+            Vector((x1, y1, max(0.55, ground_local(x1, y1) + 0.38))),
+            Vector((x2, y2, max(-0.18, ground_local(x2, y2) + 0.10) if ground_local(x2, y2) > -0.3 else -0.18)),
+            Vector((x3, y3, ground_local(x3, y3) - 0.28 if ground_local(x3, y3) > -0.6 else -1.05)),
         ]
-        pts = catmull_rom(ctrl, 7)
-        rads = [0.44 * (1.0 - 0.72 * (i / (len(pts) - 1))) for i in range(len(pts))]
-        add_organic_tube(bm, pts, rads, ring_n=16, flute_amp=0.16, flute_freq=4, bark_amp=0.042, cap_end=True)
+        pts = catmull_rom(ctrl, 8)
+        rads = [0.46 * (1.0 - 0.74 * (i / (len(pts) - 1)) ** 0.8) for i in range(len(pts))]
+        add_organic_tube(new_part(f"root{idx}"), pts, rads, ring_n=20, flute_amp=0.16, flute_freq=4, bark_amp=0.042, cap_end=True, cap_start=True)
 
     # 5. Organic gnarled bald-cypress pneumatophore root-knee clusters (varied heights, humped elbows, fluted wet bases!)
     knees = [
@@ -279,15 +338,61 @@ def build_cypress():
             crown = math.sqrt(max(0.08, 1.0 - max(0.0, (u - 0.72) / 0.28) ** 2.2))
             flare = 0.38 * ((1.0 - u) ** 2.2)
             rads.append(kr * (0.72 + flare) * crown)
-        add_organic_tube(bm, pts, rads, ring_n=14, flute_amp=0.22, flute_freq=5, bark_amp=0.028, cap_end=True, twist=0.6)
+        add_organic_tube(new_part(f"knee{idx}"), pts, rads, ring_n=14, flute_amp=0.22, flute_freq=5, bark_amp=0.028, cap_end=True, twist=0.6, cap_start=True)
 
-    mesh = bpy.data.meshes.new("CypressMesh")
-    bm.to_mesh(mesh)
-    bm.free()
+    # fuse: one object per part (kept as BVHs for the junction weights), joined, voxel-remeshed into one surface
+    bvhs = []
+    objs = []
+    for gi, (group, b) in enumerate(parts):
+        bmesh.ops.recalc_face_normals(b, faces=b.faces)
+        bvhs.append(BVHTree.FromBMesh(b))
+        m = bpy.data.meshes.new(f"part_{group}")
+        b.to_mesh(m)
+        b.free()
+        o = bpy.data.objects.new(f"part_{group}", m)
+        bpy.context.collection.objects.link(o)
+        objs.append(o)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.join()
+    obj = bpy.context.view_layer.objects.active
+    obj.name = "HeroCypress"
+    rm = obj.modifiers.new("fuse", "REMESH")
+    rm.mode = "VOXEL"
+    rm.voxel_size = float(os.environ.get("CYP_VOXEL", "0.026"))
+    rm.adaptivity = 0.0
+    rm.use_smooth_shade = True
+    bpy.ops.object.modifier_apply(modifier="fuse")
+    mesh = obj.data
+    print(f"fused: {len(mesh.vertices)} verts")
+
+    # junction weights: a vertex within ~0.5 m of two different parts sits in a seam -> smooth it into a fillet
+    vg = obj.vertex_groups.new(name="junction")
+    for v in mesh.vertices:
+        ds = []
+        for bv in bvhs:
+            hit = bv.find_nearest(v.co, 0.7)
+            ds.append(hit[3] if hit[0] is not None else 9.0)
+        ds.sort()
+        d2 = ds[1]
+        w = max(0.0, min(1.0, (0.55 - d2) / 0.45))
+        if w > 0.0:
+            vg.add([v.index], w * w * (3 - 2 * w), "REPLACE")
+    sm = obj.modifiers.new("fillet", "SMOOTH")
+    sm.vertex_group = "junction"
+    sm.factor = 0.75
+    sm.iterations = int(os.environ.get("CYP_FILLET", "45"))
+    bpy.ops.object.modifier_apply(modifier="fillet")
+    dc = obj.modifiers.new("lod", "DECIMATE")
+    dc.ratio = float(os.environ.get("CYP_DECIMATE", "0.11"))
+    bpy.ops.object.modifier_apply(modifier="lod")
+    obj.vertex_groups.clear()
+    mesh = obj.data
+    mesh.validate(clean_customdata=False)
     mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-
-    obj = bpy.data.objects.new("HeroCypress", mesh)
-    bpy.context.collection.objects.link(obj)
+    print(f"decimated: {len(mesh.vertices)} verts, {len(mesh.polygons)} polys")
     mat = bpy.data.materials.new("CypressBark")
     mat.use_nodes = True
     nt = mat.node_tree
@@ -432,5 +537,9 @@ def build_fallen_log():
 
 
 if __name__ == "__main__":
-    build_cypress()
-    build_fallen_log()
+    import sys
+    only = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if not only or "cypress" in only:
+        build_cypress()
+    if not only or "log" in only:
+        build_fallen_log()
