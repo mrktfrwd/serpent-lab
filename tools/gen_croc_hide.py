@@ -120,13 +120,18 @@ def body_map(W=2048, H=1024):
     cb = P / 2 - cd                          # distance from the belly midline (m)
     tailU = sstep(S_HIP, BODY_LEN, S)
     trunk = 1 - sstep(S_HIP + 0.1, S_HIP + 0.4, S)
+    # domain warp for every scale lattice: grooves wobble, rows vary in length, nothing reads as a ruled grid
+    # (walk mode puts the eye 1 m from the croc; the plain mod() lattices read as graph paper)
+    wS = fbm(S * 7.0, C * 7.0, 3, 61.0) - 0.5
+    wC = fbm(S * 7.0 + 11.3, C * 7.0 + 3.7, 3, 67.0) - 0.5
+    wear = fbm(S * 70.0, C * 70.0, 3, 71.0) - 0.5
 
     # ---------------- dorsal osteoderm shield (trunk) + nuchal plates
     shieldW = (0.075 + 0.17 * sstep(0.25, 0.7, S)) * trunk + 0.07 * (1 - trunk)
     inShield = sstep(shieldW + 0.012, shieldW - 0.012, cd) * sstep(0.08, 0.16, S)
     Ls, Lc = 0.082, 0.056
-    rs = (S - 0.40) / Ls
-    rc = cd / Lc
+    rs = (S - 0.40) / Ls + wS * 0.30
+    rc = cd / Lc + wC * 0.22
     fy = np.mod(rs, 1.0) - 0.5
     fx = np.mod(rc, 1.0) - 0.5
     rid = hash2(np.floor(rs), np.floor(rc) * side, 3.0)
@@ -157,8 +162,8 @@ def body_map(W=2048, H=1024):
     h_fl = 0.0011 * np.clip(peb, 0, 1) - 0.0012 * groove_f + 0.0026 * tub
 
     # ---------------- belly: transverse rows of rectangular scutes
-    bs = S / (0.044 + 0.012 * (1 - trunk))
-    bc = cb / 0.036
+    bs = S / (0.044 + 0.012 * (1 - trunk)) + wS * 0.45
+    bc = cb / 0.036 + wC * 0.35 + 0.18 * np.sin(S * 23.0)
     bfy = np.abs(np.mod(bs, 1.0) - 0.5)
     bfx = np.abs(np.mod(bc + 0.5, 1.0) - 0.5)
     bgroove = np.maximum(sstep(0.42, 0.5, bfy), sstep(0.40, 0.5, bfx) * 0.8)
@@ -168,22 +173,29 @@ def body_map(W=2048, H=1024):
 
     # ---------------- tail whorls (rings of rectangular scales)
     tLs = 0.072 - 0.026 * tailU
-    ts_ = (S - S_HIP) / tLs
-    tc = cd / (0.048 - 0.02 * tailU)
+    ts_ = (S - S_HIP) / tLs + wS * 0.42 + 0.12 * np.sin(cd * 31.0 + S * 3.0)
+    tc = cd / (0.048 - 0.02 * tailU) + wC * 0.40
+    row = np.floor(ts_)
+    tc = tc + 0.5 * np.mod(row, 2) + (hash2(row, row * 0.0, 83.0) - 0.5) * 0.6   # each whorl offset differently
     tfy = np.abs(np.mod(ts_, 1.0) - 0.5)
-    tfx = np.abs(np.mod(tc + 0.5 * np.mod(np.floor(ts_), 2), 1.0) - 0.5)
-    tgroove = np.maximum(sstep(0.40, 0.5, tfy), sstep(0.40, 0.5, tfx) * 0.7)
+    tfx = np.abs(np.mod(tc, 1.0) - 0.5)
+    tid = hash2(row, np.floor(tc), 89.0)
+    gw = 0.40 + 0.06 * (tid - 0.5)                                       # groove width varies per scale
+    tgroove = np.maximum(sstep(gw, 0.5, tfy), sstep(gw - 0.02, 0.5, tfx) * (0.55 + 0.3 * tid))
     tkeel = sstep(0.15, 0.0, tfx) * sstep(0.3, 0.0, cd / 0.1)
-    h_ta = 0.0006 * (1 - tfy * 2) - 0.0012 * tgroove + 0.0008 * tkeel
+    h_ta = (0.0005 + 0.0004 * tid) * (1 - tfy * 2) - 0.0012 * tgroove + 0.0008 * tkeel
 
     # ---------------- blend regions
     inTail = sstep(S_HIP + 0.1, S_HIP + 0.35, S)
     h_body = h_fl * (1 - inShield) + h_dors * inShield
     h_body = h_body * (1 - inBelly) + h_be * inBelly
     h = h_body * (1 - inTail) + (h_ta * (1 - inBelly) + h_be * inBelly) * inTail
+    h = h + 0.00035 * wear                                                # weathered, scuffed keratin
     cav = np.clip(((1 - plate_m) * inShield + groove_f * (1 - inShield)) * (1 - inBelly) + bgroove * inBelly, 0, 1)
     cav = cav * (1 - inTail) + np.clip(tgroove, 0, 1) * inTail
     tone = np.clip(0.55 * np.where(inShield > 0.5, rid, r1) + 0.45 * fbm(S * 14, C * 14, 3, 5.0), 0, 1)
+    tone = tone * (1 - inTail) + np.clip(0.5 * tid + 0.5 * fbm(S * 14, C * 14, 3, 5.0), 0, 1) * inTail
+    tone = np.clip(tone + 0.25 * wear, 0, 1)
     # pigment: dark crossbands (tail strongest, trunk faint saddles) + irregular flank blotches
     bandN = fbm(S * 3.0, C * 6.0, 3, 17.0)
     bands = sstep(0.42, 0.72, np.sin(S * 8.2 + bandN * 3.2) * 0.5 + 0.5)
@@ -196,18 +208,19 @@ def body_map(W=2048, H=1024):
 def limb_map(N=512, size=0.24):
     g = (np.arange(N) + 0.5) / N * size
     X, Y = np.meshgrid(g, g)
-    cell = 0.012
+    # limb scales big enough to read at walking distance (~2 cm domed scales, bold grooves, a scatter of larger
+    # scutes, mottled tone): the old 12 mm / 1 mm pebbles vanished into smooth grey tubes beyond arm's length
+    cell = 0.02
     per = (int(round(size / cell)), int(round(size / cell)))
     f1, f2, r = voronoi2(X, Y, size / per[0], 31.0, 0.85, period=per)
-    peb = 1 - (f1 / (size / per[0] * 0.66)) ** 2
-    groove = 1 - sstep(0.0005, 0.0018, f2 - f1)
-    # a few larger scutes
-    c2 = size / 8
-    g1, g2, r2 = voronoi2(X, Y, c2, 37.0, 0.7, period=(8, 8))
-    big = sstep(0.013, 0.005, g1) * (r2 > 0.5)
-    h = 0.0010 * np.clip(peb, 0, 1) - 0.0011 * groove + 0.0012 * big
-    tone = np.clip(0.6 * r + 0.4 * r2, 0, 1)
-    pig = sstep(0.55, 0.75, r2) * 0.6
+    peb = 1 - (f1 / (size / per[0] * 0.62)) ** 2
+    groove = 1 - sstep(0.0008, 0.0028, f2 - f1)
+    c2 = size / 6
+    g1, g2, r2 = voronoi2(X, Y, c2, 37.0, 0.7, period=(6, 6))
+    big = sstep(0.02, 0.008, g1) * (r2 > 0.45)
+    h = 0.0017 * np.clip(peb, 0, 1) - 0.0016 * groove + 0.0016 * big
+    tone = np.clip(0.65 * r + 0.35 * r2, 0, 1)
+    pig = np.clip(sstep(0.5, 0.75, r2) * 0.55 + sstep(0.62, 0.85, r) * 0.35, 0, 1)
     return np.stack([np.clip(h / H_RANGE * 0.5 + 0.5, 0, 1), tone, np.clip(groove, 0, 1), pig], -1)
 
 
