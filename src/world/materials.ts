@@ -218,9 +218,13 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     // under the canopy a puddle mirrors mostly dark foliage, not the open overcast sky the env map holds: at eye level
     // the old 3.1x sky gain read as white concrete across the E1 clearing (walk mode)
     sw_specK = mix(mix(0.55, 1.25, wet), 1.35, puddle);
+    // horizon occlusion: a low reflection ray sees the dark forest wall, not the open sky in the env map (at eye level
+    // every wet bank and the E1 mud read as pale dry sand)
+    vec3 sw_Rv = reflect(-normalize(cameraPosition - p), sw_nW);
+    sw_specK *= mix(0.12, 1.0, smoothstep(0.12, 0.72, sw_Rv.y));   // sky only above ~40 deg in a forest clearing
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-gorge-terrain-v6');
+  `, 'sl-gorge-terrain-v7');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */

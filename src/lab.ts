@@ -950,4 +950,4 @@ const labApi = {
   },
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
-if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector });
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector, __R: R });

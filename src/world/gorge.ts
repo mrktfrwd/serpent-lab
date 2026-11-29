@@ -321,13 +321,15 @@ function makeConiferCanopyGeo(): BufferGeometry {
 function makeBgTrunkGeo(): BufferGeometry {
   const parts: BufferGeometry[] = [];
   // Tapered cloud-forest spire trunk tucked cleanly inside conifer canopy cone (zero bare sticks poking into mist!)
-  const trunk = new CylinderGeometry(0.08, 0.92, 15.6, 10, 8);
+  // 18 sides, 10 rings + a buttressed root flare: walk mode stands right next to these
+  const trunk = new CylinderGeometry(0.08, 0.92, 15.6, 18, 10);
   const pa = trunk.getAttribute('position');
   for (let i = 0; i < pa.count; i++) {
     const x = pa.getX(i), y = pa.getY(i) + 7.8, z = pa.getZ(i);
     const u = Math.max(0, Math.min(1, y / 15.6));
     const ang = Math.atan2(z, x);
-    const flute = 1 + 0.22 * Math.sin(ang * 5 + u * 2.5) * ((1 - u) ** 1.5);
+    const flare = 1 + 0.55 * Math.max(0, 1 - u / 0.09) ** 2 * (0.75 + 0.25 * Math.sin(ang * 4 + 1.3));
+    const flute = flare * (1 + 0.16 * Math.sin(ang * 7 + u * 2.5) * ((1 - u) ** 1.5) + 0.05 * Math.sin(ang * 13 + u * 9));
     const bendX = Math.sin(u * 2.6) * 0.28;
     pa.setXYZ(i, x * flute + bendX, y - 0.8, z * flute);
   }

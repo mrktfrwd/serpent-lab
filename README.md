@@ -39,6 +39,13 @@ Built with **TypeScript + Three.js (`0.181`) + WebGL2 + Vite 7 + Blender 4.2** �
 | **Root Slalom** | Anisotropic directional friction ground slithering with persistent wet mud trails & `Shift+Click` interactive scent lure |
 | **Macro Skull (`C1`)** | Studio macro inspection of cranial shields, labial heat pits, amber slit eye, flicking tongue & `Kinetic Jaw Gape` |
 
+### Walk Mode (street view, human scale)
+Press **`V`** (or *Walk the Gorge* in the rail, or open `http://localhost:5210/?walk`) to stand in the gorge at 1.65 m eye height while the scenario keeps running: walk up to the coiled *Titanoboa*, crouch beside the hunt, wade the shallows.
+- **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`C`** crouch (creature eye level) · **Scroll** lens 20–75° · **`F`** strike · **`Esc`** release mouse · **`V`** back to the orbit camera
+- The body collides with the cypress, log, boulders, trunks and the live creatures; the deep channel stops you, the shallows slow you and every footfall rings the GPU wake; the lens autofocuses on what you look at.
+
+![Walk mode](artifacts/lab/walk_v1.jpg)
+
 ### Controls
 - **Orbit / Pan / Zoom**: Left-Drag / Right-Drag / Scroll
 - **`Shift + Left-Click`**: Place interactive scent lure anywhere on mud, rock, log, or river
@@ -57,12 +64,21 @@ npm run dev
 # Production build & typecheck
 npm run typecheck && npm run build
 
-# Automated Metal GPU physics invariant & performance suite (port 4210)
+# The tools drive a preview on :4210 — start it first, stop it after
+npx vite preview --port 4210 --strictPort &
+
+# Automated Metal GPU physics invariant & performance suite (incl. walk-mode collision / eye height / frame time)
 npm run verify
 
 # Render 12-panel diagnostic contact sheet & 60 fps highlight reel
-node tools/lab_sheet.mjs m4_aaa artifacts/lab/m4_aaa.jpg
+node tools/lab_sheet.mjs m5_hyper
 node tools/capture_reel.mjs artifacts/serpent_showcase.mp4
+
+# Walk mode: scripted street-view frames + numbers, and the real key / mouse path
+node tools/probe_walk.mjs artifacts/probe/walk
+node tools/probe_walk_input.mjs
+
+pkill -f "vite preview --port 4210
 ```
 
 Visual bible reference board: [docs/art/frames/board_v0.jpg](docs/art/frames/board_v0.jpg) · Art direction: [docs/art/ART_DIRECTION.md](docs/art/ART_DIRECTION.md)
