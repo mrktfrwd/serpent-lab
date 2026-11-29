@@ -6,8 +6,8 @@
  *   - Rich dark understory framing behind C1 macro skull + mossy foreground boulder haul for D1
  */
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, Group, IcosahedronGeometry,
-  InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, ShaderMaterial, Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
+  InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, Ray, ShaderMaterial, Vector3,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -16,7 +16,9 @@ import {
   boulderMaterial, cypressBarkMaterial, fallenLogMaterial, floraMaterial, fungiMaterial, gorgeTerrainMaterial, WORLD,
 } from './materials';
 import { riverCenterX, RIVER_HALF_WIDTH } from '../water/river';
+import { distToTrail, trailBlocks } from './trails';
 
+export interface Occluder { x: number; z: number; r: number; y0: number; y1: number }
 export interface SpineNode { p: Vector3; r: number }
 export interface CypressPath { trunk: SpineNode[]; bough: SpineNode[] }
 
@@ -26,9 +28,13 @@ export interface GorgeArena {
   bvh: MeshBVH;
   collider: BufferGeometry;
   heightAt: (x: number, z: number) => number;
+  /** top of everything solid (terrain, boulders, root knees, logs) within 1.6 m above the terrain; 5 cm memo grid */
+  surfaceTopAt: (x: number, z: number) => number;
   cypressPos: Vector3;
   cypressPath: CypressPath;
   wakeObstructions: { x: number; z: number; r: number }[];
+  /** vertical-cylinder sight blockers (flora, trunks) for camera line-of-sight tests */
+  occluders: Occluder[];
   boughMid: Vector3;
   mudClearing: Vector3;
 }
@@ -40,6 +46,29 @@ function hash2(x: number, z: number): number {
 function smoothstep(e0: number, e1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * Memoised downward ray onto the collider from 1.6 m above the terrain (so the overhead bough is never hit).
+ * Lazily filled 5 cm cells: creatures only ever query the few square metres they stand on.
+ */
+function makeSurfaceTop(bvh: MeshBVH) {
+  const memo = new Map<number, number>();
+  const ray = new Ray(new Vector3(), new Vector3(0, -1, 0));
+  const CELL = 0.05;
+  return (x: number, z: number) => {
+    const ix = Math.round(x / CELL), iz = Math.round(z / CELL);
+    const key = (ix + 20000) * 40000 + (iz + 20000);
+    const hit = memo.get(key);
+    if (hit !== undefined) return hit;
+    const cx = ix * CELL, cz = iz * CELL;
+    const g = gorgeHeightAt(cx, cz);
+    ray.origin.set(cx, g + 1.6, cz);
+    const h = bvh.raycastFirst(ray, DoubleSide, 0, 1.7);
+    const y = h ? Math.max(g, h.point.y) : g;
+    memo.set(key, y);
+    return y;
+  };
 }
 
 export function gorgeHeightAt(x: number, z: number): number {
@@ -321,6 +350,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   const root = new Group();
   const collideParts: BufferGeometry[] = [];
   const wakeObstructions: { x: number; z: number; r: number }[] = [];
+  const occluders: Occluder[] = [];
+  occluders.push({ x: -5.6, z: -1.8, r: 1.5, y0: -1, y1: 30 }); // hero cypress trunk + buttresses
 
   // 1. Continuous river gorge terrain mesh
   const terrainGeo = new PlaneGeometry(84, 84, 128, 128);
@@ -422,6 +453,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       pa.setXYZ(vi, vx * rx * ridge, flatTop * ry * ridge, vz * rz * ridge);
     }
     const by = gorgeHeightAt(bx, bz) + ry * 0.20;
+    occluders.push({ x: bx, z: bz, r: Math.max(rx, rz) * 0.8, y0: by - ry, y1: by + ry * 0.9 });
     g.rotateY(i * 1.37);
     g.translate(bx, by, bz);
     g.computeVertexNormals();
@@ -545,7 +577,9 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const z = cz + (hash2(cl * 11 + k, 4.7) - 0.5) * 0.95;
       const y = gorgeHeightAt(x, z);
       if (y < 0.01 || y > 2.5) continue;
+      if (trailBlocks(x, z, 0.25)) continue;
       const s = 0.72 + hash2(cl * 11 + k, 5.1) * 0.95;
+      occluders.push({ x, z, r: 0.12, y0: y, y1: y + 1.2 * s });
       p.set(x, y - 0.05, z);
       q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(cl * 11 + k, 7.7) * Math.PI * 2);
       sc.set(s * 1.12, s * (0.88 + hash2(cl * 11 + k, 9.1) * 0.46), s * 1.12);
@@ -574,6 +608,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const y = gorgeHeightAt(x, z);
     if (y < 0.14) continue;
     const s = 0.58 + hash2(i, 17.2) * 1.18;
+    if (trailBlocks(x, z, 1.3 * s)) continue;
+    occluders.push({ x, z, r: 1.05 * s, y0: y, y1: y + 0.85 * s });
     p.set(x, y - 0.14, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 19.3) * Math.PI * 2);
     sc.set(s, s * 0.92, s);
@@ -587,8 +623,10 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const cx = riverCenterX(z);
     const x = cx + side * (RIVER_HALF_WIDTH * 1.44 + hash2(i, 73.7) * 7.5);
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 4.5) continue;
+    if (distToTrail(x, z) < 0.9) continue;
     const y = gorgeHeightAt(x, z);
     const s = 0.78 + hash2(i, 77.1) * 0.65;
+    occluders.push({ x, z, r: 0.16 * s, y0: y, y1: y + 3.2 * s }, { x, z, r: 1.6 * s, y0: y + 2.4 * s, y1: y + 4.0 * s });
     const rotY = hash2(i, 79.3) * Math.PI * 2;
     q.setFromAxisAngle(new Vector3(0, 1, 0), rotY);
     p.set(x, y - 0.1, z);
@@ -601,11 +639,12 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   // Dedicated lush rainforest tree-fern crowns framing the blurred bokeh background behind C1 macro skull!
   const c1Backdrop: [number, number, number][] = [
     [6.8, -5.8, 1.35], [8.5, -8.5, 1.50], [5.8, -11.2, 1.40], [10.2, -3.5, 1.30],
-    [-8.8, -6.5, 1.45], [-7.2, -10.4, 1.55],
+    [-7.9, -6.5, 1.45], [-7.2, -10.4, 1.55],
   ];
   for (let k = 0; k < c1Backdrop.length; k++) {
     const [bx, bz, bs] = c1Backdrop[k];
     const by = gorgeHeightAt(bx, bz);
+    occluders.push({ x: bx, z: bz, r: 0.16 * bs, y0: by, y1: by + 3.2 * bs }, { x: bx, z: bz, r: 1.6 * bs, y0: by + 2.4 * bs, y1: by + 4.0 * bs });
     q.setFromAxisAngle(new Vector3(0, 1, 0), k * 1.4);
     p.set(bx, by - 0.1, bz);
     sc.set(bs, bs, bs);
@@ -710,7 +749,9 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 8.4) continue;
     if (z > -20 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 1.48) continue;
     if (z > 2 && x < -4 && x > -14) continue;
+    if (distToTrail(x, z) < 1.2) continue;
     const y = gorgeHeightAt(x, z);
+    occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
     const s = 0.72 + hash2(i, 31.3) * 1.05;
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 37.9) * Math.PI * 2);
@@ -736,9 +777,11 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     bvh,
     collider,
     heightAt: gorgeHeightAt,
+    surfaceTopAt: makeSurfaceTop(bvh),
     cypressPos,
     cypressPath,
     wakeObstructions,
+    occluders,
     boughMid,
     mudClearing: new Vector3(-6.4, gorgeHeightAt(-6.4, 4.2), 4.2),
   };

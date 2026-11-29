@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const out = process.argv[2];
+const browser = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal'], defaultViewport: { width: 1376, height: 768 } });
+const page = await browser.newPage();
+await page.goto('http://localhost:4210/?test&clean=1', { waitUntil: 'load' });
+await page.waitForFunction('window.__lab && window.__lab.ready');
+await page.evaluate(() => { const L = window.__lab; L.scenario('prey_constriction', true); L.triggerStruggle(); L.play(0.85); L.preset('E1_mud'); });
+await page.screenshot({ path: `${out}/e1_ours.jpg`, type: 'jpeg', quality: 90 });
+await page.evaluate(() => { const L = window.__lab; L.scenario('ambush_hunt', true); L.play(13); L.setCam({ target: [-4.8, 0.7, 4.7], yaw: -2.222, pitch: 0.466, dist: 4.61, fov: 46 }); });
+await page.screenshot({ path: `${out}/joe_hunt13.jpg`, type: 'jpeg', quality: 90 });
+await browser.close();

@@ -6,7 +6,7 @@
  *   - Botanical pinnate fern texture atlas + normal map & wispy hanging moss garlands
  */
 import {
-  ClampToEdgeWrapping, Color, DoubleSide, MeshStandardMaterial, NoColorSpace,
+  ClampToEdgeWrapping, Color, DoubleSide, ImageBitmapLoader, LinearMipmapLinearFilter, MeshStandardMaterial, NoColorSpace,
   RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type IUniform,
 } from 'three';
 import { NOISE_GLSL } from './sky';
@@ -48,6 +48,26 @@ export async function loadScans(anisotropy = 8) {
   SCAN.tFern.value = fa; SCAN.tFernNor.value = fn;
   SCAN.tMossTuft.value = mt;
   SCAN.uScan.value = 1;
+}
+
+/**
+ * Linear RGBA data map (height / tone / cavity / spots) without alpha premultiplication: an <img> upload loses
+ * RGB wherever alpha is 0. No flip at upload (glTF UV convention: v = 0 at the top row of the file).
+ */
+export async function loadDataMap(file: string, anisotropy = 8): Promise<Texture> {
+  const bmp = await new ImageBitmapLoader()
+    .setOptions({ imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+    .loadAsync(new URL(`tex/${file}`, document.baseURI).href);
+  const t = new Texture(bmp as unknown as HTMLImageElement);
+  t.flipY = false;
+  t.premultiplyAlpha = false;
+  t.colorSpace = NoColorSpace;
+  t.wrapS = RepeatWrapping;
+  t.wrapT = RepeatWrapping;
+  t.minFilter = LinearMipmapLinearFilter;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  return t;
 }
 
 export const WORLD = {

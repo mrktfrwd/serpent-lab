@@ -29,6 +29,7 @@ import { WaterDrips } from './water_drips';
 import { MudTrails } from './mud_trail';
 import { SplashSystem } from './splashes';
 import { SlitherDriver } from './slither';
+import { heightAt as crocH, widthAt as crocW, S_HIP as CROC_HIP, S_ROOT as CROC_ROOT, S_SHOULDER as CROC_SHOULDER } from './croc_body';
 import type { DyrosauridPrey } from './dyrosaurid';
 
 export type SerpentScenario =
@@ -38,7 +39,8 @@ export type SerpentScenario =
   | 'prey_constriction'
   | 'ambush_hunt'
   | 'root_slalom'
-  | 'macro_anatomy';
+  | 'macro_anatomy'
+  | 'phenacodus_run';
 
 export type HuntStage = 'stalk' | 'strike' | 'wrap' | 'squeeze';
 
@@ -66,6 +68,7 @@ export interface SerpentMetrics {
   maxPreyPen: number;
   maxLimbPen: number;
   chinClearance: number;
+  crocHeadPen: number;
   wetMean: number;
   contactCount: number;
   fwdSpeed: number;
@@ -191,6 +194,15 @@ function samplePolyline(nodes: SpineNode[], arcS: number, outP: Vector3, outT: V
   return nodes[nodes.length - 1].r;
 }
 
+/** Croc hull at spine arc s as the collision capsules see it (segment-mid radius / half-flat, never below true). */
+function crocHull(s: number): { H: number; a: number } {
+  const mids = s < CROC_SHOULDER ? 0.24 : s < 1.25 ? (CROC_SHOULDER + 1.25) / 2 : s < CROC_HIP + 0.1 ? (1.25 + CROC_HIP + 0.1) / 2 : -1;
+  const Ht = crocH(s), at = Math.max(0, crocW(s) - Ht);
+  if (mids < 0) return { H: Math.max(Ht, 0.16), a: at };
+  const Hm = crocH(mids), am = Math.max(0, crocW(mids) - Hm);
+  return { H: Math.max(Ht, Hm), a: Math.max(at, am) };
+}
+
 /**
  * Smooth arc-length path through control points (centripetal Catmull-Rom, evenly spaced samples).
  * If the path is shorter than `minLen` it is extended along its end tangent, so a body sampled by
@@ -269,12 +281,21 @@ export class Titanoboa {
   private d1Arc: number[] = [];
   private constrictLocal: Vector3[] = []; // stored in crocodile local space!
   private constrictArc: number[] = [];
+  /** joints that lie on the constriction coils (computed from the coil length, was hard-coded 3..34) */
+  private coilI0 = 3;
+  private coilI1 = 34;
+  /** temporarily lets coil turns pass through each other while the hunt's loops cinch into order */
+  private coilSlip = false;
   private constrictTailArc = 7.2;
   private ambushReadyPos: Vector3[] = [];
   private prey: DyrosauridPrey | null = null;
   private huntSplashDone = false;
   private huntWrapRecoil = 0;
   private huntSqueezeTrig = false;
+  /** sim time of the ambush strike (Infinity while stalking) */
+  private huntStrikeT = Infinity;
+  private strikeFrom: Vector3[] = [];
+  private strikePath: { pts: Vector3[]; arcs: number[]; lunge: number } | null = null;
   private prevStruggle = 0;
   private strikeSplashDone = false;
 
@@ -331,6 +352,7 @@ export class Titanoboa {
     maxPreyPen: 0,
     maxLimbPen: 0,
     chinClearance: 1,
+    crocHeadPen: 0,
     wetMean: 0.45,
     contactCount: 0,
     fwdSpeed: 0,
@@ -752,31 +774,37 @@ export class Titanoboa {
     //    Fits strictly between forelegs (z=+0.82) & hindlegs (z=-1.02) with tangent-continuous mud tail exit
     //    so ALL 4 bracing limbs and the serrated tail remain 100% collision-free from every 360 deg angle (E1.jpg!)
     const rawLocal: Vector3[] = [];
-    // Predator head braced cleanly atop the croc's shoulders/neck base facing forward alongside snout (exact E1.jpg!)
-    rawLocal.push(new Vector3(0.00, 0.39, 0.92));
-    rawLocal.push(new Vector3(0.08, 0.41, 0.70));
+    // Local z of the croc anatomy (origin at spine S_ROOT): shoulders / hips at +/-; s = CROC_ROOT - z
+    const zSh = CROC_ROOT - CROC_SHOULDER, zHip = CROC_ROOT - CROC_HIP;
+    // Predator head braced on the croc's neck, jaws latched just behind the skull (E1 board)
+    rawLocal.push(new Vector3(0.0, crocH(0.15) + 0.17, CROC_ROOT - 0.15));
+    rawLocal.push(new Vector3(0.06, crocH(0.3) + 0.19, CROC_ROOT - 0.42));
 
-    const cSteps = 180;
-    const nCoils = 2.60;
-    const zStart = 0.52;
-    const coilPitch = 0.47;
+    const cSteps = 200;
+    // Pitch must exceed the snake's ~0.54 m girth or neighbouring coils overlap and self-collision shoves
+    // them into the croc: two clean coils fit between this croc's shoulders and hips.
+    // 2.25 turns so the last loop ends on the flank heading down and the tail runs out onto the mud
+    // (2.0 ended on top of the croc and the tail exit stuck up into the air).
+    const zStart = zSh - 0.15;
+    const zEnd = zHip + 0.15;
+    const nCoils = 2.25;
+    const coilPitch = (zStart - zEnd) / nCoils;
     const th0 = 0.28;
     for (let i = 0; i <= cSteps; i++) {
       const u = i / cSteps;
-      // Tight stacked coils spanning z = +0.52 .. -0.70 (leaving forelegs at +0.82 & hindlegs at -1.02 cleanly exposed!)
+      // Coils stacked strictly between the shoulders and hips so all four limbs stay free
       const zAlong = zStart - u * nCoils * coilPitch;
       const theta = th0 + u * Math.PI * 2.0 * nCoils;
-      // Match tapered anatomical croc cross-section: broader mid-chest, tighter shoulders & pelvis!
-      const torsoEnv = 0.84 + 0.16 * Math.sin(clamp((zAlong + 1.02) / 1.84, 0, 1) * Math.PI);
-      const rPreyX = 0.178 * torsoEnv;
-      const rPreyY = 0.148 * torsoEnv;
-      const rSnake = 0.215 + Math.sin(u * Math.PI) * 0.044 - smoothstep(0.70, 1.0, u) * 0.068;
-      const rx = rPreyX + rSnake + 0.016;
-      const ry = rPreyY + rSnake + 0.012;
+      const sAt = CROC_ROOT - zAlong;
+      const rSnake = 0.255 + Math.sin(u * Math.PI) * 0.02 - smoothstep(0.75, 1.0, u) * 0.05;
+      // Offset of the croc's stadium cross-section (flat-sided pill: half-flat a = W - H, radius H) by the snake
+      // radius, so coils hug the same shape the collision hull uses (an ellipse cut into it at the diagonals).
+      const { H: Hc, a } = crocHull(sAt);
+      const sn = Math.sin(theta), cs = Math.cos(theta);
+      const sgn = sn / Math.sqrt(sn * sn + 0.06);          // smooth sign across the flat top/belly
+      const R = Hc + rSnake + 0.035;
       // Local croc frame: +Z forward, +Y up, +X left
-      const lx = Math.sin(theta) * rx;
-      const ly = Math.cos(theta) * ry + 0.035;
-      rawLocal.push(new Vector3(lx, ly, zAlong));
+      rawLocal.push(new Vector3(sgn * a + sn * R, cs * R, zAlong));
     }
     const coilEndIdx = rawLocal.length - 1;
 
@@ -785,22 +813,41 @@ export class Titanoboa {
     const tailV = rawLocal[coilEndIdx].clone().sub(rawLocal[coilEndIdx - 1]).normalize();
     const exitSide = tailV.x >= 0 ? 1 : -1;
     const goalDir = new Vector3();
-    for (let k = 1; k <= 64; k++) {
-      const u = k / 64;
-      if (u < 0.24) {
-        goalDir.set(exitSide * 0.94, -0.32, -0.15).normalize();
+    for (let k = 1; k <= 72; k++) {
+      const u = k / 72;
+      // Exit out sideways and slightly forward first (clear of the splayed hind leg), then sweep back over the mud
+      // well wide of the croc (running back along the flank went straight through the hind leg / pelvis).
+      if (u < 0.3) {
+        goalDir.set(exitSide * 0.95, -0.28, 0.12).normalize();
       } else {
-        const w = (u - 0.24) / 0.76;
-        goalDir.set(exitSide * 0.20 + Math.cos(w * 4.2) * 0.38, 0.0, -0.96).normalize();
+        const w = (u - 0.3) / 0.7;
+        goalDir.set(exitSide * (0.6 - 0.25 * w) + Math.cos(w * 3.4) * 0.25, 0.0, -0.78).normalize();
       }
       tailV.multiplyScalar(0.80).addScaledVector(goalDir, 0.20).normalize();
       tailP.addScaledVector(tailV, 0.11);
-      if (tailP.y < -0.14) tailP.y = -0.14;
+      if (tailP.y < -0.40) tailP.y = -0.40; // down to the mud beside the croc (world clamp keeps it above ground)
       rawLocal.push(tailP.clone());
+    }
+    // Keep every coil / exit point clear of the croc hull (stadium cross-section + snake radius) in local space.
+    for (let k = 2; k < rawLocal.length; k++) {
+      const q = rawLocal[k];
+      const sAt = clamp(CROC_ROOT - q.z, 0, 3.9);
+      const { H: Hc, a } = crocHull(sAt);
+      const need = Hc + 0.31;
+      const dx = Math.max(0, Math.abs(q.x) - a);
+      const d = Math.hypot(dx, q.y);
+      if (d < need) {
+        if (d > 1e-4) { const k2 = need / d; q.x = Math.sign(q.x || 1) * (a + dx * k2); q.y *= k2; }
+        else q.y = need;
+      }
     }
     this.constrictLocal = rawLocal;
     this.constrictArc = computeArcs(rawLocal);
     this.constrictTailArc = this.constrictArc[coilEndIdx];
+    this.coilI0 = this.arcM.findIndex((a) => a >= 0.5);
+    let last = this.coilI0;
+    for (let i = 0; i < N; i++) if (this.arcM[i] <= this.constrictTailArc + 0.2) last = i;
+    this.coilI1 = last;
   }
 
   private sampleArcCurve(pts: Vector3[], arcs: number[], arc: number, out: Vector3) {
@@ -817,8 +864,15 @@ export class Titanoboa {
   }
 
   /** Sample constriction coil curve in the LIVE world space of the rocking/struggling crocodile! */
-  private sampleConstrictWorld(arc: number, out: Vector3) {
+  private sampleConstrictWorld(arc: number, out: Vector3, loosen = 0) {
     this.sampleArcCurve(this.constrictLocal, this.constrictArc, arc, out);
+    // loose loops (thrown wide around the croc) that cinch down to the tight coil as `loosen` -> 0
+    // (head and neck stay latched at the bite: loosening them reared the snake straight up)
+    if (loosen > 0 && arc < this.constrictTailArc + 0.4) {
+      const rr = Math.hypot(out.x, out.y);
+      const lk = loosen * smoothstep(0.7, 1.8, arc);
+      if (rr > 1e-4) { const k = (rr + 0.9 * lk) / rr; out.x *= k; out.y *= k; }
+    }
     if (this.prey) {
       out.applyQuaternion(this.prey.root.quaternion).add(this.prey.root.position);
       // Keep distal mud-resting tail grounded cleanly on heightfield
@@ -851,6 +905,10 @@ export class Titanoboa {
     this.strikeSplashDone = false;
     this.huntSplashDone = false;
     this.huntWrapRecoil = 0;
+    this.huntStrikeT = Infinity;
+    this.coilSlip = false;
+    this.strikeFrom = [];
+    this.strikePath = null;
     this.huntSqueezeTrig = false;
     this.prevStruggle = 0;
     this.lureManual = false;
@@ -895,7 +953,7 @@ export class Titanoboa {
         this.resolveSelfCollision();
       }
       this.enforceLength(true, 0);
-    } else if (sc === 'river_emergence') {
+    } else if (sc === 'river_emergence' || sc === 'phenacodus_run') {
       // Exact D1.jpg hero wildlife composition: head poised over front-left face of the right-bank mossy basalt
       // boulder facing hero 3/4 toward camera with sparkling chin drips, muscular arch sweeping up over the wet
       // boulder crest, mid-body gliding across glossy current, and distal coil glowing beneath clear amber water!
@@ -928,28 +986,30 @@ export class Titanoboa {
         this.enforceLength(true, 12);
       }
     } else if (sc === 'ambush_hunt') {
+      // Croc walks down the left bank toward the river and stops on the E1 mud clearing facing the water.
       if (this.prey) {
         this.prey.root.visible = true;
-        this.prey.reset();
-        const startCroc = new Vector3(-2.1, 0.08, 6.2);
-        this.prey.setPose(startCroc, -2.05, 0, 0.06);
+        this.prey.place(new Vector3(-6.75, 0, 9.6), Math.PI - 0.08, 'walk');
+        const hy = this.prey.homeYaw;
+        this.prey.body!.goal = this.prey.homePos.clone().add(new Vector3(Math.sin(hy), 0, Math.cos(hy)).multiplyScalar(1.15));
       }
-      const ambushBase = new Vector3(-6.7, 0, 2.7);
-      const pts: Vector3[] = [];
-      for (let k = 0; k < 90; k++) {
-        const s = (k / 89) * (TOTAL_LEN + 0.5);
-        const x = ambushBase.x - Math.sin(s * 0.85) * 1.15 - s * 0.22;
-        const z = ambushBase.z + Math.cos(s * 0.72) * 0.85 + s * 0.34;
-        pts.push(new Vector3(x, this.gorge.heightAt(x, z) + 0.25, z));
-      }
-      const arcs = [0];
-      for (let k = 1; k < pts.length; k++) arcs.push(arcs[k - 1] + pts[k].distanceTo(pts[k - 1]));
+      // Titanoboa in ambush in the shallows: head low at the surface facing the clearing, body in an S along
+      // the shore downstream (from the arena obstacle map: shallow '.' / '~' band at x ~ -3.5 .. -2).
+      const ready = smoothArcPath([
+        new Vector3(-3.05, 0.06, 5.25), new Vector3(-2.55, 0.0, 5.55), new Vector3(-2.15, -0.06, 4.9),
+        new Vector3(-2.75, -0.08, 4.0), new Vector3(-2.25, -0.1, 3.0), new Vector3(-2.8, -0.1, 2.0),
+        new Vector3(-2.2, -0.1, 1.0), new Vector3(-2.7, -0.1, 0.0), new Vector3(-2.2, -0.1, -1.0),
+      ], TOTAL_LEN + 0.4);
       this.ambushReadyPos = [];
       for (let i = 0; i < N; i++) {
-        this.sampleArcCurve(pts, arcs, this.arcM[i], this.pos[i]);
-        this.ambushReadyPos.push(this.pos[i].clone());
-        this.wet[i] = 0.64;
-        this.mud[i] = 0.42;
+        const p = new Vector3();
+        this.sampleArcCurve(ready.pts, ready.arcs, this.arcM[i], p);
+        const g = this.gorge.heightAt(p.x, p.z);
+        p.y = i === 0 ? Math.max(g + this.rad[0] * 0.9, 0.05) : Math.max(g + this.rad[i] * 0.9, -this.rad[i] * 0.45);
+        this.pos[i].copy(p);
+        this.ambushReadyPos.push(p.clone());
+        this.wet[i] = 0.95;
+        this.mud[i] = 0.05;
       }
       for (let it = 0; it < 14; it++) {
         this.enforceLength(it % 2 === 0, 0);
@@ -1142,7 +1202,7 @@ export class Titanoboa {
     }
     if (this.scenario === 'bough_coil') this.driveBoughCoil(dt, t);
     else if (this.scenario === 'tree_climb') this.driveTreeClimb(dt, t);
-    else if (this.scenario === 'river_emergence') this.driveRiverEmergence(dt, t, riverYAt);
+    else if (this.scenario === 'river_emergence' || this.scenario === 'phenacodus_run') this.driveRiverEmergence(dt, t, riverYAt);
     else if (this.scenario === 'prey_constriction') this.drivePreyConstriction(dt, t);
     else if (this.scenario === 'ambush_hunt') huntStage = this.driveAmbushHunt(dt, t, wake);
     else if (this.scenario === 'root_slalom') this.driveRootSlalom(dt, t, riverYAt);
@@ -1150,7 +1210,7 @@ export class Titanoboa {
 
     // 3. 8-Iteration Interleaved XPBD Projection + Hydrostatic Soft-Tissue Squish Accumulation
     this.squishAmt.fill(0);
-    const pinIdx = this.scenario === 'bough_coil' ? 14 : (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && t >= 4.2) ? 12 : -1);
+    const pinIdx = this.scenario === 'bough_coil' ? 14 : (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 1.0) ? 12 : -1);
     for (let it = 0; it < 8; it++) {
       this.enforceLength(it % 2 === 0, pinIdx);
       this.enforceBendLimit(0.52);
@@ -1160,8 +1220,7 @@ export class Titanoboa {
     this.enforceLength(true, pinIdx);
     this.enforceLength(false, pinIdx);
     if (this.strikeTimer > 0) {
-      this.enforceLength(true, pinIdx);
-      this.enforceLength(false, pinIdx);
+      for (let k = 0; k < 3; k++) { this.enforceLength(true, pinIdx); this.enforceLength(false, pinIdx); }
     }
     const { barkPen: maxBarkPen, preyPen: maxPreyPen, limbPen: maxLimbPen } = this.resolveWorldAndCypress(isArboreal, true);
     const maxSelfPen = this.resolveSelfCollision(true);
@@ -1184,7 +1243,7 @@ export class Titanoboa {
     }
     const instFwd = this.pos[0].distanceTo(this.prev[0]) / dt;
     this.headSpeedSmooth = this.headSpeedSmooth * 0.92 + instFwd * 0.08;
-    const isConstrict = this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && t >= 4.8);
+    const isConstrict = this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && t >= this.huntStrikeT + 1.6);
     this.metrics = {
       scenario: this.scenario,
       huntStage,
@@ -1194,6 +1253,7 @@ export class Titanoboa {
       maxPreyPen: +maxPreyPen.toFixed(4),
       maxLimbPen: +maxLimbPen.toFixed(4),
       chinClearance: +this.lastChinClearance.toFixed(4),
+      crocHeadPen: +(this.prey?.body && (isConstrict || this.scenario === 'ambush_hunt') ? this.prey.body.headPen : 0).toFixed(4),
       wetMean: +(wetSum / N).toFixed(2),
       contactCount: contacts,
       fwdSpeed: +this.headSpeedSmooth.toFixed(2),
@@ -1338,90 +1398,135 @@ export class Titanoboa {
    *   4. Reactive Peristaltic Squeeze (8.6s+): Coupled tight constriction rocking dynamically with croc struggles!
    */
   private driveAmbushHunt(dt: number, t: number, wake: WaterWake): HuntStage {
-    if (!this.prey) return 'stalk';
+    if (!this.prey || !this.prey.body) return 'stalk';
     const target = _e;
-    const home = this.prey.homePos;
+    const croc = this.prey;
+    const body = croc.body!;
 
-    if (t < 3.2) {
-      const u = smoothstep(0.0, 3.2, t);
-      const startP = _a.set(-2.1, 0.08, 6.2);
-      const curP = _b.lerpVectors(startP, home, u);
-      curP.y = Math.max(0.06, this.gorge.heightAt(curP.x, curP.z) + 0.16 + u * 0.28);
-      const yaw = u < 0.72 ? (-2.05 + smoothstep(0.0, 0.72, u) * 0.35) : (-1.70 + smoothstep(0.72, 1.0, u) * (this.prey.homeYaw + 1.70));
-      this.prey.time = t;
-      this.prey.setPose(curP, yaw, Math.sin(t * 4.5) * (1 - u * 0.45), 0.06);
-      if (curP.y < 0.35 && Math.random() < 0.28) wake.stamp(curP.x, curP.z, 0.85, 0.48);
-
-      // Stealth creep forward + cocked ambush neck tracking croc shoulders!
+    if (t < this.huntStrikeT) {
+      // Stage 1 — STALK: croc high-walks to the clearing; the snake holds still in the shallows, head tracking.
+      croc.update(dt);
+      _a.copy(body.ringP[0]);                                   // croc occiput
+      _b.copy(body.ringF[0]);
+      const snout = _c.copy(_a).addScaledVector(_b, 0.95);
       for (let i = 0; i < N; i++) {
         target.copy(this.ambushReadyPos[i]);
-        const creep = smoothstep(0.0, 1.0, u) * 0.38;
-        target.x += creep * 0.55;
-        target.z += creep * 0.65;
-        if (i < 10) {
-          const track = (1 - i / 10);
-          target.lerp(curP, track * (0.14 + u * 0.26));
-          target.y += track * (0.18 + Math.sin(t * 1.4) * 0.04);
+        if (i < 8) {
+          // slow head/neck orientation toward the croc's snout, staying low at the surface
+          const w = (1 - i / 8) ** 2;
+          _d.subVectors(snout, this.ambushReadyPos[0]); _d.y = 0;
+          const dl = _d.length();
+          if (dl > 1e-3) target.addScaledVector(_d, (Math.min(0.35, dl * 0.15) * w) / dl);
+          target.y += Math.sin(t * 0.8) * 0.01 * w;
         }
-        this.pos[i].lerp(target, clamp(9.5 * dt, 0, 0.30));
+        this.pos[i].lerp(target, clamp(6 * dt, 0, 0.2));
       }
+      // Strike when the croc's snout is in range (or it has stopped on the clearing)
+      const range = snout.distanceTo(this.pos[0]);
+      const stopped = body.goal ? Math.hypot(body.goal.x - _a.x, body.goal.z - _a.z) < 0.35 && body.speed < 0.15 : false;
+      if (range < 1.55 || stopped || t > 14) this.huntStrikeT = t;
       return 'stalk';
     }
+    const ts = t - this.huntStrikeT;                             // time since the strike
 
-    if (t < 4.6) {
-      // Stage 2 — BALLISTIC STRIKE & BITE LATCH with real impact recoil on the dyrosaurid!
-      const u = smoothstep(3.2, 4.6, t);
-      this.prey.update(dt);
+    if (ts < 1.4) {
+      // Stage 2 — BALLISTIC STRIKE & BITE LATCH: croc seized, thrashes and is heaved onto the first coils
       if (!this.huntSplashDone) {
         this.huntSplashDone = true;
-        this.strikeTimer = 1.42; // jump right into explosive strike jaw flare!
-        this.prey.triggerStruggle();
-        this.prey.applyRecoil(0.20, 0.16, -0.18, 0.15);
-        this.splashes.burst(home.x, home.y, home.z, 36, 3.2, false);
-        this.splashes.burst(home.x, home.y, home.z, 28, 2.4, true);
+        this.strikeTimer = 1.42;
+        croc.constricted = true;
+        croc.struggleTimer = 1.9;
+        croc.nextStruggleT = croc.time + 3.2;
+        croc.applyRecoil(0.18, 0.1, -0.25, 0.22);
+        const hp = this.pos[0];
+        this.splashes.burst(hp.x, Math.max(0.05, hp.y), hp.z, 36, 3.2, false);
+        this.splashes.burst(hp.x, Math.max(0.05, hp.y), hp.z, 24, 2.4, true);
+        wake.stamp(hp.x, hp.z, 1.6, 0.9);
       }
-      for (let i = 0; i < N; i++) {
-        this.sampleConstrictWorld(this.arcM[i], _c);
-        // Anterior neck explodes rapidly onto shoulder latch while mid-body surges forward in an elevated strike arc!
-        const surge = smoothstep(0.0, 1.0, clamp(u * 1.75 - (i / N) * 1.15, 0, 1));
-        target.lerpVectors(this.ambushReadyPos[i], _c, surge);
-        // Slight aerial whip lift on anterior body during surge so it vaults OVER the croc's back rather than sliding flat!
-        if (i > 1 && i < 20) {
-          target.y += Math.sin(surge * Math.PI) * 0.28 * (1 - i / 20);
+      body.coilLift = 0.3 * smoothstep(0.3, 1.4, ts);
+      croc.update(dt);
+      if (this.strikeFrom.length !== N) {
+        this.strikeFrom = this.pos.map((q) => q.clone());
+        // Strike path: bite point on the croc's neck -> back to where the head was -> the ambush S. Each joint
+        // slides forward along it by the lunge distance (the held S extends), instead of being dragged into a rod.
+        this.sampleConstrictWorld(0, _c);
+        const pts = [_c.clone()];
+        const head0 = this.strikeFrom[0];
+        const lunge = _c.distanceTo(head0);
+        const nB = Math.max(2, Math.ceil(lunge / 0.1));
+        for (let k = 1; k <= nB; k++) {
+          const q = _c.clone().lerp(head0, k / nB);
+          q.y += Math.sin((k / nB) * Math.PI) * 0.15; // lunge arcs up out of the water
+          pts.push(q);
         }
-        this.pos[i].lerp(target, clamp((14.0 + (i < 12 ? 14.0 : 0)) * dt, 0, 0.42));
+        for (let i = 1; i < N; i++) pts.push(this.strikeFrom[i].clone());
+        extendArcPath(pts, TOTAL_LEN + lunge + 0.5);
+        const arcs = [0];
+        for (let k = 1; k < pts.length; k++) arcs.push(arcs[k - 1] + pts[k].distanceTo(pts[k - 1]));
+        this.strikePath = { pts, arcs, lunge };
+      }
+      const sp = this.strikePath!;
+      for (let i = 0; i < N; i++) {
+        // fast ballistic advance (~160 ms snap), body following along the same path
+        const adv = sp.lunge * smoothstep(0.0, 0.35, ts);
+        this.sampleArcCurve(sp.pts, sp.arcs, this.arcM[i] + sp.lunge - adv, target);
+        this.pos[i].lerp(target, clamp(30.0 * dt, 0, 0.5));
       }
       return 'strike';
     }
 
-    if (t < 8.6) {
-      // Stage 3 — SEQUENTIAL HELICAL WHIP-WRAP (coil 1 -> coil 2 -> coil 3 whip over the rolling crocodile!)
-      this.prey.update(dt);
-      const uWrap = smoothstep(4.6, 8.6, t);
+    if (ts < 7.4) {
+      // Stage 3 — SEQUENTIAL HELICAL WHIP-WRAP over the struggling croc
+      croc.update(dt);
+      body.coilLift = 0.3;
+      const uWrap = smoothstep(1.4, 7.4, ts);
       // Deliver periodic coil-cinch recoil impulses to the crocodile as each loop locks on!
       const loopMilestone = Math.floor(uWrap * 3.0);
       if (loopMilestone > this.huntWrapRecoil) {
         this.huntWrapRecoil = loopMilestone;
         this.prey.triggerStruggle();
-        this.prey.applyRecoil((loopMilestone % 2 === 0 ? 1 : -1) * 0.12, 0.08, 0.12, (loopMilestone % 2 === 0 ? -0.14 : 0.14));
+        this.prey.applyRecoil((loopMilestone % 2 === 0 ? 1 : -1) * 0.05, 0.03, 0.12, (loopMilestone % 2 === 0 ? -0.06 : 0.06));
         const tailP = this.prey.capsules[4].b;
         this.splashes.burst(tailP.x, Math.max(0.06, tailP.y), tailP.z, 20, 2.4, true);
       }
+      // Body feeds forward into the coils: the coil front advances (feed), joints behind it slide forward along
+      // their own strike path toward the croc, and each joint blends onto its coil spot only as it reaches the
+      // front (a straight interpolation hoisted the trailing body into a hovering bar).
+      const sp = this.strikePath!;
+      const feed = uWrap * (TOTAL_LEN + 0.6);
+      const loosen = 1 - smoothstep(0.55, 1.0, uWrap);              // loops thrown wide, cinched in the last part
+      this.coilSlip = uWrap > 0.55;
+      _m4.copy(croc.root.matrixWorld).invert();
       for (let i = 0; i < N; i++) {
-        this.sampleConstrictWorld(this.arcM[i], _c);
-        // Traveling wrap wavefront moving cleanly from neck (i=0) -> tail (i=N-1)!
-        const wavePos = uWrap * 1.38 - (i / N) * 0.78;
-        const jtWrap = smoothstep(0.0, 0.42, wavePos);
-        // Whipping joints lift cleanly over the croc's dorsal ridge on approach!
-        const overArc = Math.sin(jtWrap * Math.PI) * (i >= 4 && i <= 44 ? 0.34 : 0.08);
-        target.lerpVectors(this.ambushReadyPos[i], _c, 0.28 + 0.72 * jtWrap);
-        target.y += overArc;
-        this.pos[i].lerp(target, clamp((12.0 + jtWrap * 10.0) * dt, 0, 0.36));
+        const a = this.arcM[i];
+        this.sampleConstrictWorld(a, _c, loosen);                    // coil spot (loose -> tight)
+        this.sampleArcCurve(sp.pts, sp.arcs, Math.max(1.2, a - feed * 0.8), _d); // trailing spot (strike path)
+        const w = smoothstep(feed - 1.4, feed + 0.1, a);           // 0 = coiled, 1 = still trailing
+        if (w <= 0.001) target.copy(_c);
+        else if (w >= 0.999) target.copy(_d);
+        else {
+          // Blend in cylindrical coordinates about the croc's body axis (angle from the dorsal midline, radius,
+          // position along the body): the loop sweeps over the back and around, never through the croc.
+          _c.applyMatrix4(_m4); _d.applyMatrix4(_m4);
+          const th1 = Math.atan2(_c.x, _c.y), th0 = Math.atan2(_d.x, _d.y);
+          let dth = th0 - th1;
+          while (dth > Math.PI) dth -= Math.PI * 2;
+          while (dth < -Math.PI) dth += Math.PI * 2;
+          const th = th1 + dth * w;
+          const r1 = Math.hypot(_c.x, _c.y), r0 = Math.hypot(_d.x, _d.y);
+          const z = _c.z + (_d.z - _c.z) * w;
+          const sAt = clamp(CROC_ROOT - z, 0, 3.9);
+          const rClear = crocW(sAt) + 0.3;
+          const rr = Math.max(r1 + (r0 - r1) * w, rClear) + Math.sin(w * Math.PI) * 0.12;
+          target.set(Math.sin(th) * rr, Math.cos(th) * rr, z).applyMatrix4(croc.root.matrixWorld);
+        }
+        this.pos[i].lerp(target, clamp(16.0 * dt, 0, 0.36));
       }
       return 'wrap';
     }
 
     // Stage 4 — COUPLED REACTIVE PERISTALTIC SQUEEZE
+    this.coilSlip = ts < 8.6;
     if (!this.huntSqueezeTrig) {
       this.huntSqueezeTrig = true;
       this.prey.triggerStruggle();
@@ -1436,6 +1541,25 @@ export class Titanoboa {
     return 'squeeze';
   }
 
+  /** Move joint i toward a world target by `k`, travelling around the croc's body axis (never through it). */
+  private moveAroundCroc(i: number, target: Vector3, k: number) {
+    const p = this.pos[i];
+    if (!this.prey || p.distanceToSquared(target) < 0.09) { p.lerp(target, k); return; }
+    _m4.copy(this.prey.root.matrixWorld).invert();
+    _f.copy(p).applyMatrix4(_m4);
+    _b.copy(target).applyMatrix4(_m4);
+    const th0 = Math.atan2(_f.x, _f.y), th1 = Math.atan2(_b.x, _b.y);
+    let dth = th1 - th0;
+    while (dth > Math.PI) dth -= Math.PI * 2;
+    while (dth < -Math.PI) dth += Math.PI * 2;
+    const th = th0 + dth * k;
+    const r0 = Math.hypot(_f.x, _f.y), r1 = Math.hypot(_b.x, _b.y);
+    const z = _f.z + (_b.z - _f.z) * k;
+    const rClear = crocW(clamp(CROC_ROOT - z, 0, 3.9)) + 0.28;
+    const rr = Math.max(r0 + (r1 - r0) * k, Math.min(rClear, Math.max(r0, r1)));
+    p.set(Math.sin(th) * rr, Math.cos(th) * rr, z).applyMatrix4(this.prey.root.matrixWorld);
+  }
+
   /** E1 Coupled Multi-Loop Peristaltic Constriction (rotates & rocks dynamically with struggling dyrosaurid!). */
   private drivePreyConstriction(dt: number, t: number) {
     if (!this.prey || this.constrictLocal.length === 0) return;
@@ -1447,18 +1571,19 @@ export class Titanoboa {
 
     for (let i = 0; i < N; i++) {
       this.sampleConstrictWorld(this.arcM[i], target);
-      if (i >= 3 && i <= 34) {
+      if (i >= this.coilI0 && i <= this.coilI1) {
         const wave = 0.5 + 0.5 * Math.sin(t * 3.8 - i * 0.32);
-        const pullIn = (0.010 + sq * 0.026) * (0.45 + 0.55 * wave);
+        // gentle squeeze pulse only: the coil path already hugs the croc hull (bigger pulls drove coils into it)
+        const pullIn = (0.003 + sq * 0.008) * (0.45 + 0.55 * wave);
         _a.subVectors(target, center);
         _a.addScaledVector(axis, -_a.dot(axis));
         const rLen = _a.length();
         if (rLen > 0.1) target.addScaledVector(_a, -pullIn / rLen);
         this.anchor[i] = sq > 0.58 ? 1.0 : 0.45;
-      } else if (i < 3) {
+      } else if (i < this.coilI0) {
         target.y += Math.sin(t * 2.2) * 0.012 + st * 0.018;
       }
-      this.pos[i].lerp(target, clamp((13.0 + sq * 7.0) * dt, 0, 0.32));
+      this.moveAroundCroc(i, target, clamp((13.0 + sq * 7.0) * dt, 0, 0.32));
     }
   }
 
@@ -1615,7 +1740,7 @@ export class Titanoboa {
       }
     };
 
-    const preyActive = (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && this.time >= 4.2)) && this.prey !== null;
+    const preyActive = (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && this.time >= this.huntStrikeT + 1.0)) && this.prey !== null;
 
     for (let i = 0; i < N; i++) {
       this.contact[i] = 0;
@@ -1623,7 +1748,7 @@ export class Titanoboa {
       const r = this.rad[i];
 
       const gy = this.gorge.heightAt(p.x, p.z);
-      const mudYield = preyActive && i >= 3 && i <= 34 ? 0.24 : 0.0;
+      const mudYield = preyActive && i >= this.coilI0 && i <= this.coilI1 ? 0.24 : 0.0;
       const floorY = gy + r * 0.84 - mudYield;
       if (p.y < floorY) {
         p.y = floorY;
@@ -1661,7 +1786,7 @@ export class Titanoboa {
             }
           }
         }
-        if (i >= 3 && i <= 34) {
+        if (i >= this.coilI0 && i <= this.coilI1) {
           closestPointOnSegment(p, this.prey.capsules[0].a, this.prey.capsules[0].b, _b);
           _c.subVectors(p, _b);
           if (_c.lengthSq() > 1e-5) {
@@ -1673,7 +1798,7 @@ export class Titanoboa {
 
       // Arboreal: trunk/bough are solved analytically against the wrapped path; real-mesh push only near the ground
       // (pushing off buttress fins / root knees higher up fought the climb path -> stretch pops).
-      if ((!isArboreal || p.y < gy + r + 0.45) && !(preyActive && i >= 3 && i <= 34)) {
+      if ((!isArboreal || p.y < gy + r + 0.45) && !(preyActive && i >= this.coilI0 && i <= this.coilI1)) {
         const res = this.gorge.bvh.closestPointToPoint(p, _hit, 0, r + 0.08);
         if (res && res.distance < r * 0.96) {
           // Use the triangle's outward normal to tell outside from inside. Pushing along (p - closest) when the
@@ -1740,6 +1865,8 @@ export class Titanoboa {
         const rB = (this.rad[j] + this.rad[j + 1]) * 0.5;
         const arcGap = this.arcM[j] - this.arcM[i + 1];
         if (arcGap < (rA + rB) * 1.28) continue;
+        // while the hunt's loops cinch, coil turns may slide past each other into order (see driveAmbushHunt)
+        if (this.coilSlip && i >= this.coilI0 && j <= this.coilI1) continue;
 
         const b0 = this.pos[j], b1 = this.pos[j + 1];
         const minSep = (rA + rB) * 0.94 + 0.008;

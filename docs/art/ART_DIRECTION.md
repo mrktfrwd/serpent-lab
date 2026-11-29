@@ -45,3 +45,25 @@ An interactive Paleocene (~60 Mya) cloud-forest river gorge hosting a physically
 3. **River Optics Matching SLACKWATER's Bar:** Flowing advected current normals, depth-based tea-amber → bottle-green absorption & underwater refraction, live `WaterWake` V-ripples + `WaterSheets` dripping off emerging coils, and sticky wet-line darkening on stones, roots, and scales.
 4. **Grounded Contact Everywhere:** Half-res XeGTAO + bilateral blur + sun contact shadows + 2K triplanar scans (bark, wet basalt, mud, moss) so every belly scute, pebble, and root knee sits heavily in the earth.
 5. **Performance:** < 16 ms/frame at 1080p on Apple M4 Metal (`AgX` filmic grade, MSAA 4×), verified headlessly with labeled 12-panel diagnostic contact sheets and automated physics invariants.
+
+## Second Creature: *Phenacodus* (Paleocene condylarth, prey) — added 28 Nov 2026
+First mammal in the Lab: fur, hooves, and a gallop driven by physics rather than keyframes. Frame prompts and
+generation status: `docs/art/phenacodus/PROMPTS.md` (board `board_phenacodus_v0.jpg` pending, P1–P6).
+
+- **Science (sources: Wikipedia "Phenacodus" summarising Cope / Osborn / Thewissen 1990; Naish, *Tetrapod
+  Zoology*, "Phenacodontidae, I feel like I know you"):** ~1.5 m long, up to ~56 kg; long-bodied, long powerful
+  tail, arched back with strong lumbar region, comparatively light forequarters; straight limbs, digitigrade,
+  five complete toes per foot, weight on the middle three which carried small hooves; semi-cursorial.
+  Coat colour is unknown — the pattern below is a design choice.
+- **Artistic licence:** *Phenacodus* is North American / European; the Cerrejón fauna that lived with
+  *Titanoboa* has few described mammals. The Lab uses a *Phenacodus*-like condylarth as the plausible prey.
+- **Lab proportions:** 1.20 m head-body + 0.55 m tail, shoulder 0.52 m, hip 0.57 m, ~45 kg; head 0.24 m.
+- **Look:** short coarse coat (shell-rendered fur, ~12 mm on the body, 4 mm on muzzle and legs) in warm
+  umber-brown with a darker dorsal stripe, faint pale cream dapples / broken flank stripes (chevrotain-like
+  forest camouflage that reads in the canopy gobo), cream throat and belly, dark lower legs, dark keratin hooves,
+  pale eye-ring. Wet coat darkens and clumps after river contact. It is the warm accent against cool mist, but
+  stays inside the bible palette (no orange, no saturated red).
+- **Motion bar:** walk (lateral sequence) → trot (diagonal pairs) → rotary gallop with a gathered suspension
+  phase, spine flexion-extension in the lumbar region, head-neck counter-pitch, tail as a balancing rudder. The
+  body's vertical and pitch motion is integrated (spring legs in stance, ballistic in flight), feet never slide
+  while planted.

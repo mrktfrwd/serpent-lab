@@ -19,9 +19,9 @@ const M5_SHOTS = [
   { label: '05 · C1 Open Maw: Elevated Threat Gape & Wet Mucosa', scenario: 'macro_anatomy', headCam: [0.86, 0.03, 1.24, 35], jaw: 0.72, play: 0.55 },
   { label: '06 · D1 River Haul: Mossy Boulder, Chin Drips & Mirror', scenario: 'river_emergence', preset: 'D1_emerge', jaw: 0, play: 1.1 },
   { label: '07 · E1 Tight Constriction: Soft-Body Squish & Puddles', scenario: 'prey_constriction', preset: 'E1_mud', struggle: true, play: 0.85 },
-  { label: '08 · Hunt 2/4: Ballistic Strike + Velocity Spray/Mud', scenario: 'ambush_hunt', cam: { target: [-5.5, 0.72, 4.4], yaw: 0.20, pitch: 0.20, dist: 4.5, fov: 45 }, play: 3.45 },
-  { label: '09 · Hunt 3/4: Progressive Helical Whip-Wrap & Recoil', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.72, 4.3], yaw: 0.16, pitch: 0.20, dist: 3.9, fov: 44 }, play: 6.4 },
-  { label: '10 · Hunt 4/4: Coupled Squeeze + Mud Transfer Coat', scenario: 'ambush_hunt', cam: { target: [-5.6, 0.70, 4.3], yaw: 0.14, pitch: 0.18, dist: 3.5, fov: 42 }, play: 9.6 },
+  { label: '08 · Hunt 2/4: Ambush Strike from the Shallows (Croc High Walk)', scenario: 'ambush_hunt', cam: { target: [-4.8, 0.6, 5.0], yaw: 2.2, pitch: 0.3, dist: 5.5, fov: 46 }, play: 5.2 },
+  { label: '09 · Hunt 3/4: Loops Thrown Over the Struggling Croc', scenario: 'ambush_hunt', cam: { target: [-4.8, 0.6, 5.0], yaw: 2.2, pitch: 0.3, dist: 5.5, fov: 46 }, play: 9.0 },
+  { label: '10 · Hunt 4/4: Cinched Coils, Croc Scrambling (Limb IK)', scenario: 'ambush_hunt', cam: { target: [-4.8, 0.5, 5.0], yaw: 0.9, pitch: 0.25, dist: 4.6, fov: 46 }, play: 14.0 },
   { label: '11 · Root Slalom: Follow-the-Leader Land Slither + Mud Furrow', scenario: 'root_slalom', cam: { target: [-6.0, 0.45, 5.6], yaw: 1.75, pitch: 0.30, dist: 8.0, fov: 46 }, play: 3.8 },
   { label: '12 · F1 Understory: Fungi Log, Botanical Ferns & River', scenario: 'bough_coil', preset: 'F1_understory', play: 0.4 },
 ];
@@ -48,7 +48,7 @@ if (preset.startsWith('ui_')) {
   await page.waitForFunction('window.__lab && window.__lab.ready', { timeout: 60000 });
   await page.evaluate((p) => {
     const L = window.__lab;
-    if (p === 'ui_hunt') { L.scenario('ambush_hunt', true); L.play(3.45); }
+    if (p === 'ui_hunt') { L.scenario('ambush_hunt', true); L.play(5.2); }
     else if (p === 'ui_e1') { L.scenario('prey_constriction', true); L.triggerStruggle(); L.play(0.85); }
     else if (p === 'ui_d1') { L.scenario('river_emergence', true); L.play(1.1); L.preset('D1_emerge'); }
     else if (p === 'ui_c1') { L.scenario('macro_anatomy', true); L.play(0.35); L.focusHead(1.10, 0.06, 1.06, 33); }

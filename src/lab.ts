@@ -21,6 +21,7 @@ import { River, riverCenterX, WATER } from './water/river';
 import { WaterWake } from './water/wake';
 import { Titanoboa, type SerpentScenario } from './sim/serpent';
 import { DyrosauridPrey } from './sim/dyrosaurid';
+import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
@@ -84,8 +85,17 @@ const wake = new WaterWake();
 
 const crocPos = new Vector3(-5.7, gorge.heightAt(-5.7, 4.3) + 0.42, 4.3);
 const prey = new DyrosauridPrey(crocPos, 1.18);
-await prey.load();
+await prey.load({ groundY: (x, z) => gorge.heightAt(x, z), surfaceY: (x, z) => gorge.surfaceTopAt(x, z), waterY: () => 0 });
 world.add(prey.root);
+
+// Phenacodus (first mammal): visible / simulated only in the phenacodus_run scenario
+const phen = new Phenacodus({
+  groundY: (x, z) => gorge.heightAt(x, z), surfaceY: (x, z) => gorge.surfaceTopAt(x, z), waterY: () => 0,
+});
+phen.group.visible = false;
+world.add(phen.group);
+const phenDirector = new PhenacodusDirector(phen);
+let phenFollow = true;
 
 const serpent = new Titanoboa(gorge, prey);
 await serpent.loadHead();
@@ -154,6 +164,7 @@ const SCENARIOS: { id: SerpentScenario; lbl: string; cam: CamPresetId }[] = [
   { id: 'prey_constriction', lbl: 'Constriction (E1)', cam: 'E1_mud' },
   { id: 'root_slalom',       lbl: 'Root Slalom',       cam: 'A1_gorge' },
   { id: 'macro_anatomy',     lbl: 'Macro Skull (C1)',  cam: 'C1_macro' },
+  { id: 'phenacodus_run',    lbl: 'Phenacodus Run ★',  cam: 'A1_gorge' },
 ];
 
 let activePreset: CamPresetId = 'B1_bough';
@@ -205,11 +216,21 @@ function applyPreset(id: CamPresetId) {
 
 function applyScenario(id: SerpentScenario, autoCam = true) {
   serpent.setScenario(id);
+  phen.group.visible = id === 'phenacodus_run';
+  if (id === 'phenacodus_run') { phenDirector.reset(); phenFollow = true; }
   simTime = 0;
   frameNum = 0;
   snapHistory.length = 0;
   if (autoCam) {
-    if (id === 'ambush_hunt') {
+    if (id === 'phenacodus_run') {
+      activePreset = 'A1_gorge';
+      orbit.target.set(phen.root.x, phen.rootY, phen.root.z);
+      orbit.pan.set(0, 0, 0);
+      orbit.yaw = 2.35;
+      orbit.pitch = 0.16;
+      orbit.dist = 4.2;
+      orbit.fov = 40;
+    } else if (id === 'ambush_hunt') {
       activePreset = 'E1_mud';
       orbit.target.set(-4.8, 0.70, 4.7);
       orbit.pan.set(0, 0, 0);
@@ -279,6 +300,7 @@ function stepSim(dt: number, recordSnap = true) {
   simTime += dt;
   frameNum++;
   serpent.step(dt, riverHeight, wake);
+  if (serpent.scenario === 'phenacodus_run') phenDirector.update(dt);
 
   if ((frameNum % 10) === 0 && waterOn) {
     for (let i = 0; i < gorge.wakeObstructions.length; i++) {
@@ -337,6 +359,11 @@ function updateHeroShadow() {
 
 function drawFrame(dt: number) {
   const t0 = performance.now();
+  if (phenFollow && serpent.scenario === 'phenacodus_run') {
+    // soft follow (keeps the user's orbit yaw / distance)
+    _phenT.set(phen.root.x, phen.rootY - 0.05, phen.root.z);
+    orbit.target.lerp(_phenT, Math.min(1, dt * 3.5));
+  }
   camFocus.copy(orbit.target).add(orbit.pan);
   const cp = Math.cos(orbit.pitch);
   camera.position.set(
@@ -385,6 +412,7 @@ function drawFrame(dt: number) {
 
 // ------------------------------------------------------------------ pointer orbit, Shift+Click scent lure & hotkeys
 const raycaster = new Raycaster();
+const _phenT = new Vector3();
 const ndc = new Vector2();
 let dragBtn = -1, lastX = 0, lastY = 0;
 
@@ -528,10 +556,10 @@ ui.innerHTML = `
     <button class="lab-btn amber on" data-spd="1">1×</button>
     <div class="sep"></div>
     <div class="lab-beats" id="hunt-beats" style="display:flex;gap:4px">
-      <button class="lab-btn alt" data-seek="1.4">Stalk</button>
-      <button class="lab-btn alt" data-seek="3.8">Strike</button>
-      <button class="lab-btn alt" data-seek="6.8">Wrap</button>
-      <button class="lab-btn alt" data-seek="9.8">Squeeze</button>
+      <button class="lab-btn alt" data-seek="2.0">Stalk</button>
+      <button class="lab-btn alt" data-seek="5.0">Strike</button>
+      <button class="lab-btn alt" data-seek="8.5">Wrap</button>
+      <button class="lab-btn alt" data-seek="13.5">Squeeze</button>
     </div>
     <div style="flex:1;display:flex;align-items:center;gap:6px;min-width:120px">
       <input id="r-scrub" type="range" min="0" max="12" step="0.1" value="0" style="width:100%" />
@@ -676,12 +704,20 @@ const labApi = {
   setDof(amt: number) { dofStrength = amt; drawFrame(1 / 60); },
   setLure(x: number, y: number, z: number) { serpent.setLure(new Vector3(x, y, z)); },
   setCam(opts: { target?: [number, number, number]; yaw?: number; pitch?: number; dist?: number; fov?: number }) {
-    if (opts.target) { orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); }
+    if (opts.target) { orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); phenFollow = false; }
     if (opts.yaw !== undefined) orbit.yaw = opts.yaw;
     if (opts.pitch !== undefined) orbit.pitch = opts.pitch;
     if (opts.dist !== undefined) orbit.dist = opts.dist;
     if (opts.fov !== undefined) orbit.fov = opts.fov;
     drawFrame(1 / 60);
+  },
+  phenFollow(on: boolean) { phenFollow = on; },
+  phenState() {
+    return {
+      stage: phenDirector.stage, gait: phen.gait, speed: +phen.speed.toFixed(2), airborne: phen.airborne,
+      root: [+phen.root.x.toFixed(2), +phen.rootY.toFixed(3), +phen.root.z.toFixed(2)], pitch: +phen.pitch.toFixed(3),
+      clearance: +phen.minClearance().toFixed(3), stats: { ...phen.stats }, dstage: phenDirector.stage, reach: phen.legs.map((l) => +(l.foot.distanceTo(l.joint)).toFixed(3)), feet: phen.legs.map((l) => [+l.foot.x.toFixed(3), +l.foot.y.toFixed(3), +l.foot.z.toFixed(3), l.planted ? 1 : 0]),
+    };
   },
   setShade(m: ShadeMode) { applyShade(m); refreshUI(); drawFrame(1 / 60); },
   setLight(m: LightMode) { applyLighting(m); refreshUI(); drawFrame(1 / 60); },
@@ -738,4 +774,4 @@ const labApi = {
   },
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
-if (TEST) (window as unknown as { __serpent: unknown }).__serpent = serpent;
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector });
