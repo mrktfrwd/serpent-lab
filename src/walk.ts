@@ -27,6 +27,8 @@ export interface WalkWorld {
   waterY: (x: number, z: number) => number;
   /** creature capsules, refreshed every frame by the owner */
   bodies: () => WalkBody['caps'];
+  /** footfall sound (surface by ground type) */
+  step?: (x: number, y: number, z: number, surf: 'mud' | 'litter' | 'water', k: number) => void;
   /** water ring (footfall: also a splash) */
   stamp: (x: number, z: number, r: number, s: number, depth: number, footfall: boolean) => void;
 }
@@ -63,6 +65,7 @@ export class Walker {
   private bob = 0;
   private stepPh = 0;
   private lastStamp = 0;
+  private lastStep = 0;
   private wakeOdo = 0;
   private groundY = 0;
   private readonly keys = new Set<string>();
@@ -159,6 +162,12 @@ export class Walker {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     this.stepPh += dt * (1.1 + 0.75 * sp) * Math.PI * 2 * (sp > 0.08 ? 1 : 0);
     this.bob += ((sp > 0.08 ? 1 : 0) - this.bob) * Math.min(1, dt * 4);
+    if (sp > 0.15 && this.stepPh - this.lastStep > Math.PI) {
+      this.lastStep = this.stepPh;
+      const g = this.w.gorge.heightAt(this.feet.x, this.feet.z);
+      const surf = this.depth > 0.04 ? 'water' : (g < 0.45 || Math.hypot(this.feet.x + 5.7, this.feet.z - 4.3) < 4.6) ? 'mud' : 'litter';
+      this.w.step?.(this.feet.x, this.feet.y, this.feet.z, surf, Math.min(1, 0.45 + sp * 0.3) * (1 - 0.5 * this.crouch));
+    }
     if (this.depth > 0.04 && sp > 0.15 && this.stepPh - this.lastStamp > Math.PI) {
       this.lastStamp = this.stepPh;
       const side = Math.sign(Math.sin(this.stepPh));

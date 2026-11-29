@@ -24,6 +24,7 @@ import { DyrosauridPrey } from './sim/dyrosaurid';
 import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
 import { restoreState, snapState } from './sim/state_snap';
 import { Walker } from './walk';
+import { Soundscape } from './audio';
 import { OrbWebs, type WebSpec } from './world/orb_web';
 
 const ENV_SKY_MEAN = 0.22;
@@ -151,7 +152,16 @@ function creatureCaps() {
   if (phen.group.visible) { const c = cap(k++); phen.toWorld(-0.36, -0.12, 0, c.a); phen.toWorld(0.34, -0.12, 0, c.b); c.r = 0.2; walkCaps.push(c); }
   return walkCaps;
 }
+const sound = new Soundscape({
+  riverDist: (x, z) => {
+    const cx = riverCenterX(z), wx = Math.max(cx - 4.2, Math.min(cx + 4.2, x));
+    return { d: Math.hypot(x - wx, 0), x: wx, z };
+  },
+  riffle: { x: riverCenterX(8.2) - 1.4, z: 8.2 },
+});
+const _sv = new Vector3(), _sf = new Vector3(), _sn = new Vector3(), _sc = new Vector3();
 const walker = new Walker({
+  step: (x, y, z, surf, k) => sound.step(_sv.set(x, y, z), surf, k),
   gorge,
   waterY: (x, z) => river.heightAt(x, z, simTime, riverFlow),
   bodies: creatureCaps,
@@ -496,6 +506,20 @@ function drawFrame(dt: number) {
   R.post.uDofAmt.value = (shadeMode === 'normal' || shadeMode === 'clay') ? dofStrength * macroBoost * walkK : 0.0;
 
   R.render(world, water, fx, camera, simTime);
+  if (sound.ctx) {
+    camera.getWorldDirection(_sf);
+    // nearest snake joint to the listener (scale rasp when the body slides near you)
+    let best = 1e9;
+    for (let i = 0; i < serpent.pos.length; i += 3) { const d2 = serpent.pos[i].distanceToSquared(camera.position); if (d2 < best) { best = d2; _sn.copy(serpent.pos[i]); } }
+    const crocOn = prey.root.visible;
+    if (crocOn) _sc.copy(prey.capsules[3].a);
+    sound.update(dt, camera.position, _sf, {
+      underwater: walker.active && walker.underwater,
+      wadeSpeed: walker.active && walker.depth > 0.08 ? Math.hypot(walker.vel.x, walker.vel.z) : 0,
+      crocStruggle: crocOn ? prey.struggleIntensity : 0, croc: crocOn ? _sc : null,
+      snakeNear: best < 64 ? _sn : null, snakeSpeed: paused ? 0 : serpent.metrics.fwdSpeed + (serpent.metrics.huntStage === 'wrap' ? 1.2 : 0),
+    });
+  }
 
   perfAccum += performance.now() - t0;
   perfSamples++;
@@ -560,12 +584,15 @@ canvas.addEventListener('wheel', (e) => {
   orbit.dist = Math.max(0.65, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.0012)));
 }, { passive: false });
 
+// sound starts on the first gesture (browser rule); never in the headless test harness
+if (!TEST) for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.start(), { capture: true });
 const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyC', 'ControlLeft', 'KeyQ']);
 window.addEventListener('keyup', (e) => { if (walker.active && WALK_KEYS.has(e.code)) walker.key(e.code, false); });
 window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (e.code === 'KeyV') { setWalk(!walker.active); return; }
+  if (e.code === 'KeyM') { sound.setMuted(!sound.muted); return; }
   if (walker.active && WALK_KEYS.has(e.code)) { e.preventDefault(); walker.key(e.code, true); return; }
   if (walker.active && e.code === 'Escape') { if (document.pointerLockElement !== canvas) setWalk(false); return; }
   if (e.code === 'Space') { e.preventDefault(); paused = !paused; refreshUI(); }
@@ -653,9 +680,9 @@ ui.innerHTML = `
   <div class="walk-hud">
     <div class="walk-dot"></div>
     <button class="lab-btn walk-exit" id="btn-walk-exit">Exit Walk (V)</button>
-    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Q</b> duck under · <b>Scroll</b> lens · <b>F</b> strike · <b>Esc</b> release · <b>V</b> exit</div>
+    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>C</b> crouch · <b>Q</b> duck under · <b>Scroll</b> lens · <b>F</b> strike · <b>M</b> sound · <b>Esc</b> release · <b>V</b> exit</div>
   </div>
-  <div class="lab-hint">V: Walk · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
+  <div class="lab-hint">V: Walk · M: Sound · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
   <aside class="lab-tel">
     <div class="kv"><span>Perf</span><b id="t-perf">-</b></div>
     <div class="kv"><span>Scenario</span><b id="t-sc">bough_coil</b></div>
@@ -988,4 +1015,5 @@ const labApi = {
   },
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
-if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector, __R: R });
+Object.assign(window as unknown as Record<string, unknown>, { __sound: sound });
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });
