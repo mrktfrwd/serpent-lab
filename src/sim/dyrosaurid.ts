@@ -98,8 +98,11 @@ export function crocSkinMaterial(hide: Texture, limb: Texture): MeshStandardMate
         // wet mud: lower flanks, feet, belly; drier up the back
         float low = smoothstep(0.5, 0.08, p.y - uWaterY);
         float mudMask = low * smoothstep(0.32, 0.7, sw_fbm(p.xz * 4.5 + p.y * 6.0));
-        mudMask = max(mudMask, step(0.6, part) * step(part, 0.87) * 0.55 * smoothstep(0.25, 0.6, sw_fbm(p.xz * 9.0)));
+        // feet: patchy drying mud (lighter, browner), never a solid coat that hides the toes and claws
+        float footMud = step(0.6, part) * step(part, 0.87) * 0.32 * smoothstep(0.35, 0.7, sw_fbm(p.xz * 9.0 + p.y * 14.0));
         col = mix(col, CG_MUD, mudMask * 0.72);
+        col = mix(col, CG_MUD * 2.6 + vec3(0.02, 0.014, 0.006), footMud);
+        mudMask = max(mudMask, footMud * 0.6);
         sw_cn = cg_bump(n, p, vCUV, dHdu, dHdv);
 
         float wet = clamp(0.40 + mudMask * 0.45 + (1.0 - smoothstep(0.0, 0.4, p.y - uWaterY)) * 0.45, 0.22, 0.96);
@@ -114,7 +117,7 @@ export function crocSkinMaterial(hide: Texture, limb: Texture): MeshStandardMate
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.directDiffuse *= sw_gobo; reflectedLight.directSpecular *= sw_gobo;`);
   };
-  m.customProgramCacheKey = () => 'sl-croc-skin-v3';
+  m.customProgramCacheKey = () => 'sl-croc-skin-v4';
   return m;
 }
 

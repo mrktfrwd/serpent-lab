@@ -13,7 +13,7 @@
  *  - Swim: legs tucked along the flanks, tail-driven travelling wave, back awash.
  *  - Struggle: clawing feet, head thrash, tail lashes and a death-roll attempt (whole-body roll about the spine).
  */
-import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, type Material, type Object3D, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, type Material, type Object3D, Quaternion, Vector3 } from 'three';
 
 export const BODY_LEN = 3.9;
 export const S_SHOULDER = 0.45;
@@ -77,10 +77,10 @@ interface LimbDef {
 }
 const LIMBS: LimbDef[] = [
   // short, stout crocodilian limbs (forelimb ~0.46 m, hind ~0.58 m for a ~4.6 m animal)
-  { name: 'FL', side: 1, front: true, s: S_SHOULDER, l1: 0.25, l2: 0.21, footLen: 0.12, footW: 0.125, r: [0.15, 0.10, 0.066], digits: 5, digitLen: 0.09, phase: 0.25 },
-  { name: 'FR', side: -1, front: true, s: S_SHOULDER, l1: 0.25, l2: 0.21, footLen: 0.12, footW: 0.125, r: [0.15, 0.10, 0.066], digits: 5, digitLen: 0.09, phase: 0.75 },
-  { name: 'BL', side: 1, front: false, s: S_HIP, l1: 0.31, l2: 0.27, footLen: 0.16, footW: 0.155, r: [0.205, 0.128, 0.08], digits: 4, digitLen: 0.13, phase: 0.0 },
-  { name: 'BR', side: -1, front: false, s: S_HIP, l1: 0.31, l2: 0.27, footLen: 0.16, footW: 0.155, r: [0.205, 0.128, 0.08], digits: 4, digitLen: 0.13, phase: 0.5 },
+  { name: 'FL', side: 1, front: true, s: S_SHOULDER, l1: 0.25, l2: 0.21, footLen: 0.13, footW: 0.14, r: [0.15, 0.095, 0.046], digits: 5, digitLen: 0.115, phase: 0.25 },
+  { name: 'FR', side: -1, front: true, s: S_SHOULDER, l1: 0.25, l2: 0.21, footLen: 0.13, footW: 0.14, r: [0.15, 0.095, 0.046], digits: 5, digitLen: 0.115, phase: 0.75 },
+  { name: 'BL', side: 1, front: false, s: S_HIP, l1: 0.31, l2: 0.27, footLen: 0.17, footW: 0.17, r: [0.205, 0.12, 0.056], digits: 4, digitLen: 0.155, phase: 0.0 },
+  { name: 'BR', side: -1, front: false, s: S_HIP, l1: 0.31, l2: 0.27, footLen: 0.17, footW: 0.17, r: [0.205, 0.12, 0.056], digits: 4, digitLen: 0.155, phase: 0.5 },
 ];
 const DUTY = 0.68;
 
@@ -104,6 +104,8 @@ interface LegState {
 }
 
 const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3(), _e = new Vector3();
+const _t0 = new Vector3(), _t1 = new Vector3();
+const _q0 = new Quaternion();
 const _sP = new Vector3(), _sF = new Vector3(), _sU = new Vector3(), _sL = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
@@ -114,12 +116,13 @@ class Loft {
   col: number[] = [];
   idx: number[] = [];
   vcount = 0;
-  ringStrip(rings: number, seg: number) {
+  ringStrip(rings: number, seg: number, reverse = false) {
     const base = this.vcount;
     for (let r = 0; r < rings - 1; r++) {
       for (let k = 0; k < seg; k++) {
         const a = base + r * (seg + 1) + k, b = a + 1, c = a + seg + 1, d = c + 1;
-        this.idx.push(a, c, b, b, c, d);
+        if (reverse) this.idx.push(a, b, c, b, d, c);
+        else this.idx.push(a, c, b, b, c, d);
       }
     }
     this.vcount += rings * (seg + 1);
@@ -583,8 +586,6 @@ export class CrocBody {
       // wrist/ankle sits above the heel of the foot
       leg.wrist.copy(leg.foot).addScaledVector(leg.footDir, -d.footLen * 0.35);
       leg.wrist.y += swim ? 0 : 0.045;
-      leg.toe.copy(leg.wrist).addScaledVector(leg.footDir, d.footLen);
-      if (!swim) leg.toe.y = Math.min(leg.toe.y, this.surfY(leg.toe.x, leg.toe.z) + 0.03 + (leg.swinging ? 0.06 : 0));
 
       // two-bone IK: socket -> elbow/knee -> wrist/ankle
       const pole = _e.copy(F).multiplyScalar(d.front ? -0.9 : 0.9).addScaledVector(L, d.side * 0.8).addScaledVector(U, 0.35);
@@ -592,6 +593,16 @@ export class CrocBody {
       if (this.mode === 'struggle') pole.copy(F).multiplyScalar(d.front ? 0.25 : -0.25).addScaledVector(L, d.side).addScaledVector(U, 0.45);
       if (swim) pole.copy(L).multiplyScalar(d.side).addScaledVector(U, 0.5);
       solveTwoBone(leg.socket, leg.wrist, d.l1, d.l2, pole, leg.elbow);
+
+      // The IK solver may pull an unreachable wrist back toward the body. Build the foot from that solved
+      // wrist, otherwise the old ground-pinned toe stretches the pad into a blade during constriction.
+      leg.toe.copy(leg.wrist).addScaledVector(leg.footDir, d.footLen);
+      if (!swim) {
+        const ground = this.surfY(leg.toe.x, leg.toe.z) + 0.03 + (leg.swinging ? 0.06 : 0);
+        const dy = Math.max(-d.footLen * 0.3, Math.min(d.footLen * 0.3, ground - leg.wrist.y));
+        leg.toe.copy(leg.wrist).addScaledVector(leg.footDir, Math.sqrt(d.footLen * d.footLen - dy * dy));
+        leg.toe.y += dy;
+      }
     }
   }
 
@@ -753,9 +764,18 @@ export class CrocBody {
         const rad = (u < 0.38 ? d.r[0] + (d.r[1] - d.r[0]) * smoothstep(0.05, 0.38, u)
           : d.r[1] + (d.r[2] - d.r[1]) * smoothstep(0.38, 1, u))
           * (1 + 0.20 * Math.exp(-(((u - 0.2) / 0.1) ** 2)) + 0.10 * Math.exp(-(((u - 0.62) / 0.07) ** 2)));
-        n1.crossVectors(tan, UP);
-        if (n1.lengthSq() < 1e-6) n1.set(1, 0, 0);
-        n1.normalize();
+        // parallel-transported ring frame: cross(tan, UP) degenerates where the forearm / shin stands near vertical,
+        // and the frame flipped between rings, collapsing the lower limb into a twisted flat blade over the foot
+        if (r === 0) {
+          n1.crossVectors(tan, UP);
+          if (n1.lengthSq() < 1e-6) n1.set(1, 0, 0);
+          n1.normalize();
+        } else {
+          _q0.setFromUnitVectors(_t0, _t1.copy(tan).normalize());
+          n1.applyQuaternion(_q0);
+          n1.addScaledVector(_t1, -n1.dot(_t1)).normalize();
+        }
+        _t0.copy(tan).normalize();
         n2.crossVectors(n1, tan).normalize();
         for (let j = 0; j <= LSEG; j++) {
           const th = (j / LSEG) * Math.PI * 2;
@@ -773,7 +793,7 @@ export class CrocBody {
         const u = r / (FR - 1);
         cur.lerpVectors(leg.wrist, leg.toe, u);
         const wv = d.footW * (0.55 + 0.45 * Math.sin(Math.min(1, u * 1.3) * Math.PI * 0.5)) * 0.5;
-        const hv = 0.036 * (1 - u * 0.45);
+        const hv = 0.046 * (1 - u * 0.45);
         for (let j = 0; j <= FS; j++) {
           const th = (j / FS) * Math.PI * 2;
           const c = Math.cos(th), sn = Math.sin(th);
@@ -781,7 +801,8 @@ export class CrocBody {
             (u * d.footLen) / 0.24, (j / FS) * 1.5, 0.75, sn < 0 ? 0.5 : 0, 0.75);
         }
       }
-      if (dummy) L.ringStrip(FR, FS); else L.vcount += FR * (FS + 1);
+      // Foot rings run side -> up, the opposite winding to the transported limb rings.
+      if (dummy) L.ringStrip(FR, FS, true); else L.vcount += FR * (FS + 1);
 
       // digits fan from the toe base; claws (dark keratin) curl down at the tips
       const DR = 8, DS = 8;
@@ -801,7 +822,7 @@ export class CrocBody {
           cur.copy(_c).addScaledVector(dir, len * u);
           cur.y += -Math.max(0, u - 0.68) * 0.07 + 0.012;
           const claw = u > 0.7;
-          const rad = claw ? 0.013 * (1 - (u - 0.7) / 0.3 * 0.85) : 0.021 * (1 - u * 0.4) * (1 + 0.15 * Math.sin(u * Math.PI * 3));
+          const rad = claw ? 0.015 * (1 - (u - 0.7) / 0.3 * 0.85) : 0.025 * (1 - u * 0.35) * (1 + 0.15 * Math.sin(u * Math.PI * 3));   // knuckled toes, visible at walk distance
           if (!d.front && u <= 0.66) line.push(cur.clone());
           for (let j = 0; j <= DS; j++) {
             const th = (j / DS) * Math.PI * 2;
@@ -810,7 +831,7 @@ export class CrocBody {
               (u * len) / 0.24, j / DS, claw ? 0.5 : 0.7, 0, claw ? 1 : 0.75);
           }
         }
-        if (dummy) L.ringStrip(DR, DS); else L.vcount += DR * (DS + 1);
+        if (dummy) L.ringStrip(DR, DS, true); else L.vcount += DR * (DS + 1);
         tips.push(line);
       }
       // hind feet: webbing between the digits (thin closed strip, top + bottom)

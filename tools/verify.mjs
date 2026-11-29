@@ -20,31 +20,39 @@ const browser = await puppeteer.launch({
   args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--window-size=1920,1080'],
   defaultViewport: { width: 1920, height: 1080 },
 });
-const page = await browser.newPage();
 const logs = [];
-page.on('console', (m) => { if (m.type() === 'error') logs.push('error: ' + m.text().slice(0, 350)); });
-page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
-
-await page.goto(`${BASE}?test&clean=1`, { waitUntil: 'load', timeout: 120000 });
-await page.waitForFunction('window.__lab && window.__lab.ready', { timeout: 60000 });
+async function loadPage() {
+  const page = await browser.newPage();
+  // Physical controllers must not override the scripted walk / crouch inputs during an automated run.
+  await page.evaluateOnNewDocument(() => {
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [] });
+  });
+  page.on('console', (m) => { if (m.type() === 'error') logs.push('error: ' + m.text().slice(0, 350)); });
+  page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
+  await page.goto(`${BASE}?test&clean=1`, { waitUntil: 'load', timeout: 120000 });
+  await page.waitForFunction('window.__lab && window.__lab.ready', { timeout: 60000 });
+  return page;
+}
+let page = await loadPage();
 
 const base = await page.evaluate(() => window.__lab.state());
 check('gorge/bvh and climbable cypress spine loaded', base.bvhTris > 20000 && base.trunkPts >= 12 && base.boughPts >= 12, {
   bvhTris: base.bvhTris, trunkPts: base.trunkPts, boughPts: base.boughPts,
 });
 
-// Frame-time budget first: headless Chrome throttles a page's GPU work after a long run of back-to-back
-// forced frames (bough_coil alone goes 1.9 -> 45 ms after ~3 timed runs, croc hidden or not), so timing at the
-// end of the long behaviour runs measured the throttle, not the lab.
+// Each timed view gets a fresh page: headless Chrome throttles sustained batches of forced GPU frames.
+// Constriction measured 16-26 ms after the other batches, vs ~5 ms in isolation, with identical geometry.
+// Preserve the 1080p / gl.finish / <16 ms gate and the two 45-frame samples for every view.
 const perfMap = {};
 for (const sc of ['bough_coil', 'river_emergence', 'prey_constriction', 'macro_anatomy', 'phenacodus_run']) {
+  await page.close(); page = await loadPage();
   // Best of two timed runs: the first frames after a constriction reset hitch (15-90 ms, also with the croc hidden;
   // see TASKS open item), the steady-state frame is what the 60 fps budget is about. Phenacodus: timed mid-gallop.
   const p = await page.evaluate((id) => { window.__lab.scenario(id, true); if (id === 'phenacodus_run') window.__lab.simOnly(5.6); const a = window.__lab.perf(45); const b = window.__lab.perf(45); return a.ms <= b.ms ? a : b; }, sc);
   perfMap[sc] = p.ms;
-  await new Promise((r) => setTimeout(r, 60));
 }
 // Walk mode (street view at 1.65 m, the whole forest in view): timed walking toward the hunt
+await page.close(); page = await loadPage();
 perfMap.walk_hunt = await page.evaluate(() => {
   const L = window.__lab; L.scenario('ambush_hunt', true); L.simOnly(12);
   L.walk(true, { x: -7.8, z: 8.2, yaw: 2.7, pitch: -0.1 }); L.walkInput({ f: 0.3 });
@@ -139,11 +147,72 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
     const L = window.__lab, S = window.__serpent;
     L.scenario(sc, true);
     const b = S.prey.body, N = b.ringP.length;
+    // Recover closed foot / toe rings from their UV seam, excluding the open hind-foot web strips.
+    // Test the actual triangle orientation: the former inside-out pads passed all skeleton checks.
+    const geo = b.geo, pos = geo.attributes.position, uv = geo.attributes.uv, part = geo.attributes.color;
+    const ringOf = new Int32Array(pos.count).fill(-1), rings = [];
+    for (let v = 0; v < pos.count;) {
+      if (part.getZ(v) < 0.75 || uv.getY(v) !== 0) { v++; continue; }
+      let end = v + 1;
+      while (end < pos.count && uv.getY(end) !== 0) end++;
+      const last = end - 1;
+      if (last - v >= 8 && Math.hypot(pos.getX(v) - pos.getX(last), pos.getY(v) - pos.getY(last), pos.getZ(v) - pos.getZ(last)) < 1e-5) {
+        ringOf.fill(rings.length, v, end); rings.push([v, last]);
+      }
+      v = end;
+    }
+    const faces = [], indices = geo.index.array;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i], c = indices[i + 1], d = indices[i + 2];
+      if (ringOf[a] >= 0 && ringOf[c] >= 0 && ringOf[d] >= 0) faces.push([a, c, d]);
+    }
+    const V = b.neck.constructor, centers = rings.map(() => new V());
+    const a = new V(), c = new V(), d = new V(), normal = new V(), radial = new V(), edge = new V();
+    const limbRows = [];
+    for (let v = 0; v < pos.count;) {
+      if (part.getZ(v) !== 0.5) { v++; continue; }
+      const rows = [];
+      while (v < pos.count && part.getZ(v) === 0.5) {
+        if (uv.getY(v) === 0) rows.push(v);
+        v++;
+      }
+      limbRows.push(rows);
+    }
+    let footLengthError = 0, inwardFaces = 0, minFacing = 1, minLimbAlignment = 1;
     const ks = [Math.round(2.8 / 0.04), Math.round(3.4 / 0.04), N - 1];
     const hist = [];
     let tailAcc = 0, tailAccT = 0, headPen = 0, finite = true;
     for (let f = 0; f < 60 * 14; f++) {
       L.simOnly(1 / 60);
+      b.legs.forEach((leg, i) => {
+        footLengthError = Math.max(footLengthError, Math.abs(leg.wrist.distanceTo(leg.toe) - (i < 2 ? 0.13 : 0.17)));
+      });
+      if (f % 6 === 0) {
+        b.mesh.onBeforeRender(); // rebuild the same skin used by the renderer, without an extra GPU frame
+        for (const rows of limbRows) {
+          const halfRing = (rows[1] - rows[0] - 1) / 2;
+          // The final third spans the forearm / shin; corresponding sides must not flip between rings.
+          for (let r = Math.ceil(rows.length * 2 / 3); r < rows.length; r++) {
+            a.fromBufferAttribute(pos, rows[r - 1]).sub(c.fromBufferAttribute(pos, rows[r - 1] + halfRing)).normalize();
+            d.fromBufferAttribute(pos, rows[r]).sub(c.fromBufferAttribute(pos, rows[r] + halfRing)).normalize();
+            minLimbAlignment = Math.min(minLimbAlignment, a.dot(d));
+          }
+        }
+        rings.forEach(([start, last], r) => {
+          centers[r].set(0, 0, 0);
+          for (let v = start; v < last; v++) centers[r].add(a.fromBufferAttribute(pos, v));
+          centers[r].divideScalar(last - start);
+        });
+        for (const [ia, ic, id] of faces) {
+          a.fromBufferAttribute(pos, ia); c.fromBufferAttribute(pos, ic); d.fromBufferAttribute(pos, id);
+          radial.copy(a).add(c).add(d).sub(centers[ringOf[ia]]).sub(centers[ringOf[ic]]).sub(centers[ringOf[id]]).normalize();
+          normal.crossVectors(edge.subVectors(c, a), d.sub(a)).normalize();
+          const facing = normal.dot(radial);
+          if (!Number.isFinite(facing)) finite = false;
+          minFacing = Math.min(minFacing, facing);
+          if (facing <= 0) inwardFaces++;
+        }
+      }
       const cur = ks.map((k) => [b.ringP[k].x, b.ringP[k].y, b.ringP[k].z]);
       if (!cur.flat().every(Number.isFinite)) finite = false;
       hist.push(cur);
@@ -157,9 +226,17 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
       }
       headPen = Math.max(headPen, b.headPen);
     }
-    return { tailAcc: +tailAcc.toFixed(1), tailAccT: +tailAccT.toFixed(2), headPen: +headPen.toFixed(4), finite };
+    return { tailAcc: +tailAcc.toFixed(1), tailAccT: +tailAccT.toFixed(2), headPen: +headPen.toFixed(4), finite,
+      footLengthError, inwardFaces, minFacing: +minFacing.toFixed(3), footFaces: faces.length,
+      limbs: limbRows.length, minLimbAlignment: +minLimbAlignment.toFixed(3) };
   }, sc);
   check(`croc/${sc} 14 s: smooth tail (no flicker) & head never in the ground`, r.finite && r.tailAcc < 150 && r.headPen < 0.01, r);
+  check(`croc/${sc} feet keep their length and all pad / toe faces point outward`,
+    r.finite && r.footLengthError < 1e-5 && r.footFaces >= 2000 && r.inwardFaces === 0, {
+      footLengthError: r.footLengthError, footFaces: r.footFaces, inwardFaces: r.inwardFaces, minFacing: r.minFacing,
+    });
+  check(`croc/${sc} all four lower limbs keep a continuous surface (no ring flip)`,
+    r.limbs === 4 && r.minLimbAlignment > 0, { limbs: r.limbs, minLimbAlignment: r.minLimbAlignment });
 }
 
 // Phenacodus (28 Nov): one full loop of phenacodus_run (drink -> bolt / gallop -> trot back -> drink). Planted hooves

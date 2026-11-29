@@ -77,6 +77,9 @@ npm run verify
 node tools/lab_sheet.mjs m5_hyper
 node tools/capture_reel.mjs artifacts/serpent_showcase.mp4
 
+# Crocodile feet: walk / constriction close-ups in PBR and clay
+node tools/probe_croc_feet.mjs
+
 # Walk mode: scripted street-view frames + numbers, and the real key / mouse path
 node tools/probe_walk.mjs artifacts/probe/walk
 node tools/probe_walk_input.mjs
