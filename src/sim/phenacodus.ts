@@ -65,6 +65,8 @@ const MASS = 45, INERTIA = 5.4, G = 9.81;   // I ~ m L^2 / 12 for a 1.2 m trunk
 const HEAD_LEN = 0.27;
 /** dorsal line (mid trunk) above the ground when standing */
 const STAND_H = 0.615;
+/** skin-to-ground margin the trunk is held at when the chest would touch down (m) */
+const CHEST_CLEAR = 0.012;
 /** Cross-sections along the dorsal line from the nose: [s, half-width, height above spine, depth below spine, keel] */
 const PROF: number[][] = [
   // 29 Nov proportion pass vs board_phenacodus_v0: deeper horse-like face, slimmer throat / neck, deeper chest and
@@ -83,7 +85,8 @@ const PROF: number[][] = [
   [0.320, 0.052, 0.036, 0.090, 0],   // throat latch (slim)
   [0.400, 0.058, 0.040, 0.094, 0.1],
   [0.480, 0.082, 0.042, 0.150, 0.3], // neck base, chest begins (slim neck, no bib bulge)
-  [0.580, 0.108, 0.046, 0.230, 0.45], // lighter forequarters; elbow remains below the brisket
+  [0.580, 0.108, 0.046, 0.212, 0.42], // lighter forequarters; elbow remains below the brisket (0.230 grounded the
+                                      // brisket in the gallop fore-stance: minClear -0.034)
   [0.760, 0.126, 0.052, 0.210, 0.20], // oval ribcage, with more visible free limb
   [0.900, 0.114, 0.056, 0.174, 0],
   [0.980, 0.110, 0.058, 0.174, 0],    // loins (mild tuck)
@@ -541,6 +544,18 @@ export class Phenacodus {
     return out.set(this.root.x, this.rootY, this.root.z).addScaledVector(this.F, xr).addScaledVector(this.L, zr).setY(this.rootY + yy);
   }
 
+  /** every planted hoof still within 0.985 of its limb's reach from its girdle joint */
+  private plantedReachOk(): boolean {
+    for (let i = 0; i < 4; i++) {
+      const leg = this.legs[i], d = LEGS[i];
+      if (!leg.planted) continue;
+      const R = (d.l1 + d.l2 + d.meta + d.past) * 0.985;
+      this.toWorld(d.ax, d.ay, d.az, _v);
+      if (_v.distanceTo(leg.foot) > R) return false;
+    }
+    return true;
+  }
+
   /** neutral hoof spot under the joint (feet straight under the shoulders / hips: parasagittal) */
   private neutralFoot(i: number, out: Vector3) {
     const d = LEGS[i];
@@ -583,6 +598,40 @@ export class Phenacodus {
     for (let i = 0; i < n; i++) this.integrate(h, moving);
     this.solveLegs(dt);
     this.writeSkin();
+    // brisket contact: in the gallop's fore-stance the trunk pitches nose-down and the deep keeled chest (s ~0.58)
+    // can reach the bank. The ground pushes back: lift the trunk by the deficit (no downward speed into it) and
+    // re-pose, so the skin never enters the terrain. Rare (a few frames per bound), so the second pass is cheap.
+    const mc0 = this.minClearance();
+    if (mc0 < CHEST_CLEAR) {
+      // ...but never past a planted limb's reach (the stance hoof stays put; reach <= 0.99 of the limb)
+      let slack = CHEST_CLEAR - mc0;
+      for (let i = 0; i < 4; i++) {
+        const leg = this.legs[i], d = LEGS[i];
+        if (!leg.planted) continue;
+        const R = (d.l1 + d.l2 + d.meta + d.past) * 0.985;
+        this.toWorld(d.ax, d.ay, d.az, _v);
+        const dh = Math.hypot(_v.x - leg.foot.x, _v.z - leg.foot.z);
+        slack = Math.min(slack, dh >= R ? 0 : Math.max(0, Math.sqrt(R * R - dh * dh) - (_v.y - leg.foot.y)));
+      }
+      this.rootY += slack;
+      this.vy = Math.max(this.vy, 0);
+      this.solveLegs(dt);
+      this.writeSkin();
+      // what the reach would not allow as a lift goes into pitch about the root (the grounded end rises, the other
+      // girdle drops a little), again only as far as the planted hooves allow
+      const mc1 = this.minClearance();
+      if (mc1 < CHEST_CLEAR) {
+        const rear = this.minClearS > 0.85;
+        const dp = (rear ? -1 : 1) * (CHEST_CLEAR - mc1) / 0.42;
+        const p0 = this.pitch;
+        for (const k of [1, 0.6, 0.3]) {
+          this.pitch = p0 + dp * k;
+          if (this.plantedReachOk()) break;
+          this.pitch = p0;
+        }
+        if (this.pitch !== p0) { this.wPitch *= 0.5; this.solveLegs(dt); this.writeSkin(); }
+      }
+    }
     // stats
     let air = true;
     for (const l of this.legs) {
