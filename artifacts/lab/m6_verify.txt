@@ -1,0 +1,41 @@
+
+> serpent-lab@0.1.0 verify
+> node tools/verify.mjs
+
+PASS gorge/bvh and climbable cypress spine loaded {"bvhTris":164638,"trunkPts":23,"boughPts":26}
+PASS serpent/1080p frame time < 16 ms (Metal GPU finished) {"bough_coil":2.3,"river_emergence":3.06,"prey_constriction":6.32,"macro_anatomy":1.62,"phenacodus_run":5.39,"walk_hunt":5.74}
+PASS serpent/bough_coil inextensible & collision-free {"seg":1.0087,"selfPen":0,"barkPen":0.0152,"preyPen":0,"limbPen":0,"squeeze":0,"stage":"","move":9.15}
+PASS serpent/ambush_hunt inextensible & collision-free {"seg":1,"selfPen":0.0004,"barkPen":0,"preyPen":0,"limbPen":0,"squeeze":0.94,"stage":"squeeze","move":8.67}
+PASS serpent/tree_climb inextensible & collision-free {"seg":1.0037,"selfPen":0,"barkPen":0,"preyPen":0,"limbPen":0,"squeeze":0,"stage":"","move":6.34}
+PASS serpent/river_emergence inextensible & collision-free {"seg":1.0001,"selfPen":0,"barkPen":0,"preyPen":0,"limbPen":0,"squeeze":0,"stage":"","move":8.27}
+PASS serpent/prey_constriction inextensible & collision-free {"seg":1,"selfPen":0.0003,"barkPen":0,"preyPen":0,"limbPen":0,"squeeze":0.89,"stage":"","move":8.15}
+PASS serpent/root_slalom inextensible & collision-free {"seg":1,"selfPen":0,"barkPen":0,"preyPen":0,"limbPen":0,"squeeze":0,"stage":"","move":2.07}
+PASS serpent/macro_anatomy inextensible & collision-free {"seg":1.0064,"selfPen":0,"barkPen":0.0112,"preyPen":0,"limbPen":0,"squeeze":0,"stage":"","move":9}
+PASS serpent/ambush_hunt reaches squeeze & reactive constriction {"huntStage":"squeeze","huntSqueeze":0.94,"e1Squeeze":0.89}
+PASS serpent/tree_climb & root_slalom real locomotion {"treeClimbMove":6.34,"rootSlalomMove":2.07}
+PASS serpent/root_slalom 40 s long run: inextensible, no bunching or kinks {"seg":1.0053,"self":0,"bark":0,"minChord":0.775,"maxTurn":0.875,"finite":true}
+PASS serpent/river_emergence 20 s long run: inextensible, no bunching or kinks {"seg":1.0003,"self":0,"bark":0,"minChord":0.616,"maxTurn":0.783,"finite":true}
+PASS serpent/tree_climb 24 s long run: inextensible, no bunching or kinks {"seg":1.0092,"self":0,"bark":0,"minChord":0.708,"maxTurn":0.817,"finite":true}
+PASS serpent/bough_coil 12 s long run: inextensible, no bunching or kinks {"seg":1.016,"self":0,"bark":0.006,"minChord":0.596,"maxTurn":0.733,"finite":true}
+PASS serpent/macro_anatomy 12 s long run: inextensible, no bunching or kinks {"seg":1.0119,"self":0,"bark":0.0043,"minChord":0.735,"maxTurn":0.762,"finite":true}
+PASS croc/prey_constriction 14 s: smooth tail (no flicker) & head never in the ground {"tailAcc":13.1,"tailAccT":9.87,"headPen":0,"finite":true,"footLengthError":5.551115123125783e-16,"inwardFaces":0,"minFacing":0.481,"footFaces":2592,"limbs":4,"minLimbAlignment":1}
+PASS croc/prey_constriction feet keep their length and all pad / toe faces point outward {"footLengthError":5.551115123125783e-16,"footFaces":2592,"inwardFaces":0,"minFacing":0.481}
+PASS croc/prey_constriction all four lower limbs keep a continuous surface (no ring flip) {"limbs":4,"minLimbAlignment":1}
+PASS croc/ambush_hunt 14 s: smooth tail (no flicker) & head never in the ground {"tailAcc":91.7,"tailAccT":3.67,"headPen":0,"finite":true,"footLengthError":9.71445146547012e-16,"inwardFaces":0,"minFacing":0.481,"footFaces":2592,"limbs":4,"minLimbAlignment":0.651}
+PASS croc/ambush_hunt feet keep their length and all pad / toe faces point outward {"footLengthError":9.71445146547012e-16,"footFaces":2592,"inwardFaces":0,"minFacing":0.481}
+PASS croc/ambush_hunt all four lower limbs keep a continuous surface (no ring flip) {"limbs":4,"minLimbAlignment":0.651}
+PASS phenacodus/run loop: planted hooves fixed, within reach, clear of the ground, gallop suspension {"finite":true,"maxJumpPerFrame":0.113,"slip":0,"reach":0.991,"minClear":0.002,"gallopT":2.13,"flightFrac":0.44,"looped":true,"reachAt":"t8.22 leg3 P trot v2.6 y0.60","clearAt":"t5.82 s0.55 gallop p0.15","ringGap":0.05,"ringGapAt":"t7.02 s1.30 j17"}
+PASS phenacodus/skin continuous: no slit between neighbouring trunk rings (fold / limb-wrap jump < 0.06 m) {"ringGap":0.05,"at":"t7.02 s1.30 j17"}
+PASS serpent/macro_anatomy open-jaw clears mossy bough (zero chin clip) {"chinClearance":0.2082,"seg":1.0119,"barkPen":0.0043}
+PASS serpent/no NaN black pixels on ambush strike {"blackPx":0}
+PASS serpent/ambush_hunt skull latched on the bite: no spin or jitter through the wrap (< 600 deg/s, < 2 m/s) {"maxDegPerS":253,"at":5.72,"maxHeadMps":1.23,"maxSkullNeckDeg":19.4}
+PASS serpent/ambush_hunt skull stays on the neck after the bite (< 40 deg skull vs neck; was ~130: head looked torn off) {"maxDegPerS":253,"at":5.72,"maxHeadMps":1.23,"maxSkullNeckDeg":19.4}
+PASS walk/body never inside the gorge mesh, trunks, logs or creatures (pen < 0.02 m) {"intoCypress":0,"acrossRiver":0,"intoConstriction":0,"crouchHunt":0,"upTheBank":0,"throughForest":0,"jump":0,"logBlocked":0,"logJumped":0.0004}
+PASS walk/eye height held (standing 1.5-1.75 m end of each walk, crouched ~0.95 m) {"intoCypress":1.639,"acrossRiver":1.64,"intoConstriction":1.644,"crouchHunt":0.946,"upTheBank":1.595,"throughForest":1.631,"jump":1.649,"logBlocked":1.639,"logJumped":1.64}
+PASS walk/swims the deep channel, head out (>= 0.15 m), and climbs out on the far bank {"swamSec":4.82,"minEyeWater":0.22,"end":[4.086,-0.37,-6.648]}
+PASS walk/jump: ~0.6 m apex, lands {"apex":0.595}
+PASS walk/deadfall stops a walk and a jump gets you onto / over it {"blockedAt":0.23,"jumpedTo":-2.16,"top":1.597232698214965}
+PASS walk/moves (not stuck) and never NaN {"upTheBank":2.23,"throughForest":3.14}
+PASS walk/map: >= 3000 m2 reachable on foot + swimming, no cut-off island > 4 m2 {"foot":3239,"swim":275,"cutOff":4,"largestIsland":1.1}
+PASS serpent/no console or WebGL errors []
+ALL PASS (72 s)

@@ -82,7 +82,9 @@ const HEAD_NECK_MAX = 0.6;
 const N = 60;              // Spine joints (0 = occipital skull atlas, 59 = prehensile tail tip)
 const TOTAL_LEN = 13.0;    // 13-meter Paleocene Titanoboa cerrejonensis (fossil adult scale!)
 const SUB_PER_SEG = 3;     // Smooth Catmull-Rom subdivisions per segment -> 178 skin rings
-const RING_V = 32;         // Higher circumferential resolution for smooth hydrostatic contact flattening!
+const RING_V = 56;         // Matches the sculpted skull rim so the neck shares every boundary vertex.
+const NECK_JOIN_RING = 4;
+const HEAD_REAR_U = 0.74;
 const MU_PAR = 0.07;       // Low longitudinal scale glide friction
 const MU_PERP = 0.93;      // High lateral keeled-scale / ventral grip friction
 
@@ -331,6 +333,8 @@ export class Titanoboa {
   private skinMud: Float32Array;
   private skinRad: Float32Array;
   private ringCount: number;
+  private collarPos: Float32Array | null = null;
+  private collarNrm: Float32Array | null = null;
 
   // Scenario & behavior state
   scenario: SerpentScenario = 'bough_coil';
@@ -419,7 +423,7 @@ export class Titanoboa {
       this.mud[i] = 0.0;
     }
 
-    // Build dynamic body skin mesh (178 Catmull-Rom rings x 32 circumferential vertices)
+    // Build dynamic body skin mesh (178 Catmull-Rom rings x 56 circumferential vertices)
     this.ringCount = (N - 1) * SUB_PER_SEG + 1;
     const vCount = this.ringCount * (RING_V + 1) + 1;
     this.skinPos = new Float32Array(vCount * 3);
@@ -440,13 +444,13 @@ export class Titanoboa {
       const radNorm = clamp((radInterp - 0.04) / 0.23, 0, 1);
       for (let j = 0; j <= RING_V; j++) {
         const idx = r * (RING_V + 1) + j;
-        uvs[idx * 2] = 0.56 + arc;
-        uvs[idx * 2 + 1] = j / RING_V;
+        uvs[idx * 2] = HEAD_REAR_U + arc - this.segLen[0] * NECK_JOIN_RING / SUB_PER_SEG;
+        uvs[idx * 2 + 1] = 1 - j / RING_V; // glTF flips Blender's V coordinate on export
         this.skinRad[idx] = radNorm;
       }
     }
     const tailTipIdx = this.ringCount * (RING_V + 1);
-    uvs[tailTipIdx * 2] = 0.56 + TOTAL_LEN + 0.05;
+    uvs[tailTipIdx * 2] = HEAD_REAR_U + TOTAL_LEN + 0.05 - this.segLen[0] * NECK_JOIN_RING / SUB_PER_SEG;
     uvs[tailTipIdx * 2 + 1] = 0.0;
     this.skinRad[tailTipIdx] = 0.0;
 
@@ -472,6 +476,7 @@ export class Titanoboa {
     this.skinGeo.setAttribute('aMud', new BufferAttribute(this.skinMud, 1).setUsage(DynamicDrawUsage));
     this.skinGeo.setAttribute('aRad', new BufferAttribute(this.skinRad, 1));
     this.skinGeo.setIndex(indices);
+    SERPENT_UNIFORMS.uNeckRad.value = this.skinRad[NECK_JOIN_RING * (RING_V + 1)];
 
     this.bodyMesh = new Mesh(this.skinGeo, this.bodySkinMat);
     this.bodyMesh.castShadow = true;
@@ -530,6 +535,37 @@ export class Titanoboa {
       if (o.name === 'UpperSkull') {
         o.material = this.headSkinMat;
         this.upperSkull = o;
+        // The closed rear cap and two independently oriented overlapping tubes exposed a slit when the neck bent.
+        // Open the sleeve, retain its exact boundary, and start the visible body at that shared ring.
+        const g = o.geometry, uv = g.getAttribute('uv'), ix = g.getIndex()!;
+        const indices: number[] = [];
+        for (let k = 0; k < ix.count; k += 3) {
+          const a = ix.getX(k), b = ix.getX(k + 1), c = ix.getX(k + 2);
+          if (uv.getX(a) > HEAD_REAR_U - 1e-4 && uv.getX(b) > HEAD_REAR_U - 1e-4 && uv.getX(c) > HEAD_REAR_U - 1e-4) continue;
+          indices.push(a, b, c);
+        }
+        g.setIndex(indices);
+        g.computeVertexNormals();
+        const p = g.getAttribute('position'), n = g.getAttribute('normal');
+        this.collarPos = new Float32Array((RING_V + 1) * 3);
+        this.collarNrm = new Float32Array((RING_V + 1) * 3);
+        for (let v = 0; v < p.count; v++) {
+          if (uv.getX(v) < HEAD_REAR_U - 1e-4 || Math.hypot(p.getX(v), p.getY(v)) < 0.05) continue;
+          const j = Math.round((1 - uv.getY(v)) * RING_V);
+          this.collarPos.set([p.getX(v), p.getY(v), p.getZ(v)], j * 3);
+          this.collarNrm.set([n.getX(v), n.getY(v), n.getZ(v)], j * 3);
+        }
+        // Use the same normal at the duplicated dorsal UV seam.
+        _a.fromArray(this.collarNrm, 0).add(_b.fromArray(this.collarNrm, RING_V * 3)).normalize();
+        _a.toArray(this.collarNrm, 0); _a.toArray(this.collarNrm, RING_V * 3);
+        for (let v = 0; v < p.count; v++) {
+          if (uv.getX(v) < HEAD_REAR_U - 1e-4 || Math.hypot(p.getX(v), p.getY(v)) < 0.05) continue;
+          const j = Math.round((1 - uv.getY(v)) * RING_V);
+          n.setXYZ(v, this.collarNrm[j * 3], this.collarNrm[j * 3 + 1], this.collarNrm[j * 3 + 2]);
+        }
+        n.needsUpdate = true;
+        const start = NECK_JOIN_RING * RING_V * 6;
+        this.skinGeo.setDrawRange(start, this.skinGeo.getIndex()!.count - start);
       } else if (o.name === 'LowerJaw') {
         o.material = this.headSkinMat;
         this.lowerJaw = o;
@@ -1064,8 +1100,8 @@ export class Titanoboa {
     if (this.prey) this.prey.root.visible = sc === 'prey_constriction' || sc === 'ambush_hunt';
     for (let i = 0; i < N; i++) this.prev[i].copy(this.pos[i]);
     this.updateFrames(1.0);
-    this.rebuildSkinMesh();
     this.updateHeadRig(0);
+    this.rebuildSkinMesh();
     this.updateGizmos();
   }
 
@@ -1109,8 +1145,8 @@ export class Titanoboa {
       this.prey.syncCapsules();
     }
     this.updateFrames(1.0);
-    this.rebuildSkinMesh();
     this.updateHeadRig(0);
+    this.rebuildSkinMesh();
     if (this.gizmos.visible) this.updateGizmos();
   }
 
@@ -1125,8 +1161,8 @@ export class Titanoboa {
     }
 
     this.updateFrames(Math.min(1, clampedDt * 9));
-    this.rebuildSkinMesh();
     this.updateHeadRig(clampedDt);
+    this.rebuildSkinMesh();
     this.drips.update(clampedDt, 0, wake);
     this.splashes.update(clampedDt, 0, wake);
 
@@ -1397,6 +1433,7 @@ export class Titanoboa {
   /** Refresh skull orientation, kinetic jaw clearance guard & morph targets immediately (e.g. while paused). */
   refreshHead() {
     this.updateHeadRig(0);
+    this.rebuildSkinMesh();
     this.metrics.chinClearance = +this.lastChinClearance.toFixed(4);
     this.metrics.jawOpen = +this.currentJawOpen().toFixed(2);
   }
@@ -2077,7 +2114,10 @@ export class Titanoboa {
       sqDir.lerpVectors(this.squishDir[i1], this.squishDir[i2], t);
       if (sqDir.lengthSq() > 1e-6) sqDir.normalize(); else sqDir.copy(uC);
 
-      const uNorm = (this.arcM[i1] + this.segLen[i1] * t) / TOTAL_LEN;
+      const arc = this.arcM[i1] + this.segLen[i1] * t;
+      const uNorm = arc / TOTAL_LEN;
+      const collarDist = arc - this.segLen[0] * NECK_JOIN_RING / SUB_PER_SEG;
+      const collarBlend = this.collarPos && r >= NECK_JOIN_RING ? 1 - smoothstep(0, 0.48, collarDist) : 0;
       // Triphasic costal lung expansion along anterior third!
       const lungMask = Math.exp(-(((uNorm - 0.20) / 0.12) ** 2));
       const breath = 1.0 + lungMask * breathPhase * 0.052;
@@ -2122,11 +2162,23 @@ export class Titanoboa {
         nrm[idx * 3 + 1] = ny / nl;
         nrm[idx * 3 + 2] = nz / nl;
 
-        wetA[idx] = wet;
-        mudA[idx] = mud;
+        if (collarBlend > 0 && this.collarPos && this.collarNrm) {
+          // Exact shared rim, then a smooth release into the freely bending / breathing neck over 48 cm.
+          _g.fromArray(this.collarPos, j * 3);
+          _g.z -= collarDist;
+          _g.applyQuaternion(this.headGroup.quaternion).add(this.headGroup.position);
+          pos[idx * 3] += (_g.x - pos[idx * 3]) * collarBlend;
+          pos[idx * 3 + 1] += (_g.y - pos[idx * 3 + 1]) * collarBlend;
+          pos[idx * 3 + 2] += (_g.z - pos[idx * 3 + 2]) * collarBlend;
+          _g.fromArray(this.collarNrm, j * 3).applyQuaternion(this.headGroup.quaternion);
+          _h.fromArray(nrm, idx * 3).lerp(_g, collarBlend).normalize().toArray(nrm, idx * 3);
+        }
+
+        wetA[idx] = wet + (this.wet[0] - wet) * collarBlend;
+        mudA[idx] = mud + (this.mud[0] - mud) * collarBlend;
         const outDot = (ox * curV.x + oy * curV.y + oz * curV.z) > 0 ? 1 : 0;
-        bendA[idx] = bend * outDot;
-        conA[idx] = Math.max(con * smoothstep(-0.2, -0.85, ca), sqAmt * smoothstep(0.15, 0.85, towardContact) * 0.85);
+        bendA[idx] = bend * outDot * (1 - collarBlend);
+        conA[idx] = Math.max(con * smoothstep(-0.2, -0.85, ca), sqAmt * smoothstep(0.15, 0.85, towardContact) * 0.85) * (1 - collarBlend);
       }
     }
 

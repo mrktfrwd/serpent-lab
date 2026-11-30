@@ -19,6 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { floraMaterial } from './materials';
 import { riverPerpDist } from '../water/river';
 import { distToAnyTrail } from './trails';
+import { fallsLevel, inFallsClearing } from '../water/falls_field';
 
 export interface UnderstoryCtx {
   root: Group;
@@ -68,8 +69,13 @@ export function frond(len: number, w: number, a0: number, curl: number, az: numb
     const k = Math.round(u * segs);
     const [r, h] = path[k];
     uv.setXY(i, lx / w + 0.5, u);
-    // pinnae angled up from the rachis (V fold), narrower toward the tip
-    pa.setXYZ(i, lx * (1 - 0.35 * u), y0 + h - Math.abs(lx) * 0.28, r);
+    // twist the pinnae along the rachis and lift a midrib, so a close frond isn't a flat card
+    const twist = (u - 0.28) * 0.62;
+    const ct = Math.cos(twist), st = Math.sin(twist);
+    const x0 = lx * (1 - 0.4 * u);
+    const yOff = -Math.abs(lx) * 0.22;
+    const rib = Math.exp(-((lx / Math.max(0.02, w * 0.5)) ** 2) * 10) * 0.007 * (1 - u);
+    pa.setXYZ(i, x0 * ct - yOff * st, y0 + h + x0 * st + yOff * ct + rib, r);
   }
   g.rotateY(az);
   return g.toNonIndexed();
@@ -84,7 +90,7 @@ function groundFernGeo(variant: number): BufferGeometry {
     const w = 0.30 + hash2(f, variant + 7.3) * 0.08;
     // inner fronds stand up, outer ones arch out and down
     const a0 = 0.95 + hash2(f, variant + 9.9) * 0.45;
-    parts.push(frond(len, w, a0, 1.9 + hash2(f, variant + 11.3) * 0.6, az));
+    parts.push(frond(len, w, a0, 1.9 + hash2(f, variant + 11.3) * 0.6, az, 10));
   }
   const m = mergeGeometries(parts, false)!;
   m.computeVertexNormals();
@@ -188,8 +194,9 @@ export function buildUnderstory(c: UnderstoryCtx) {
   /** the forest floor proper: dry, off the bank flora, the trails, the E1 clearing and the cypress */
   const floorOk = (x: number, z: number, keepRiver = 6.2, keepTrail = 0.75) => {
     if (Math.abs(x) > 41 || Math.abs(z) > 41) return false;
+    if (inFallsClearing(x, z)) return false;
     if (riverPerpDist(x, z) < keepRiver) return false;
-    if (heightAt(x, z) < 0.25) return false;
+    if (heightAt(x, z) - (z > 17 ? fallsLevel(x, z) : 0) < 0.25) return false;   // dry ground above the local water
     if (Math.hypot(x + 5.9, z - 4.4) < 6.0) return false;               // E1 clearing / hunt bank
     if (Math.hypot(x - c.cypress.x, z - c.cypress.z) < 3.2) return false;
     if (distToAnyTrail(x, z) < keepTrail) return false;
@@ -228,6 +235,35 @@ export function buildUnderstory(c: UnderstoryCtx) {
     if (fernMats[0].length + fernMats[1].length >= 3400) break;
   }
   fernGeos.forEach((g, v) => addTiled(c.root, g, fernMat, fernMats[v], `GroundFern${v}`, false, fernCols[v]));
+
+  // seedlings: one fiddlehead and two young fronds, clumped along the trail edge and in floor gaps
+  const seedling = (() => {
+    const parts = [
+      frond(0.22, 0.07, 1.2, 0.7, 0.3, 6),
+      frond(0.16, 0.05, 1.35, 0.45, 2.3, 5),
+      frond(0.1, 0.035, 1.55, 2.2, 1.1, 5),
+    ];
+    const m = mergeGeometries(parts, false)!;
+    m.computeVertexNormals();
+    return m;
+  })();
+  const seedMats: Matrix4[] = [];
+  const seedCols: [number, number, number][] = [];
+  for (let i = 0; i < 24000 && seedMats.length < 460; i++) {
+    const x = -38 + hash2(i, 701.3) * 76, z = -36 + hash2(i, 703.9) * 68;
+    const trailD = distToAnyTrail(x, z);
+    const byTrail = trailD > 0.45 && trailD < 2.4;
+    if (!byTrail && clump(x, z, 23.1) < 0.62) continue;
+    if (!floorOk(x, z, 5.4, 0.4)) continue;
+    if (!trunkClear(x, z, 0.15)) continue;
+    const y = heightAt(x, z);
+    const sz = byTrail ? 0.45 + hash2(i, 707.1) * 0.55 : 0.28 + hash2(i, 709.3) * 0.35;
+    q.setFromAxisAngle(up, hash2(i, 711.7) * Math.PI * 2);
+    p.set(x, y - 0.01, z);
+    seedMats.push(new Matrix4().compose(p, q, s.set(sz, sz, sz)));
+    seedCols.push([0.95 + 0.2 * hash2(i, 713.1), 1.05 + 0.15 * hash2(i, 715.9), 0.85]);
+  }
+  addTiled(c.root, seedling, fernMat, seedMats, 'Seedling', false, seedCols);
 
   // ---------------------------------------------------------------- aroids
   const aroidMat = floraMaterial([0.030, 0.058, 0.018], 'broadleaf');
@@ -305,6 +341,7 @@ export function buildUnderstory(c: UnderstoryCtx) {
   for (let i = 0; i < 6000 && spots.length < 10; i++) {
     const x = -34 + hash2(i, 601.3) * 68, z = -36 + hash2(i, 603.9) * 66;
     if (!floorOk(x, z, 7.5, 2.4)) continue;
+    if (z > 17 && fallsLevel(x, z) < -0.5) continue;      // no deadfall in the falls basin (keeps the gully + shore open)
     if (!trunkClear(x, z, logLen * 0.55)) continue;
     if (spots.some(([a, b]) => Math.hypot(a - x, b - z) < 7)) continue;
     spots.push([x, z]);

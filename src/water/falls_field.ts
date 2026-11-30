@@ -1,0 +1,184 @@
+/**
+ * Downstream ledge falls: the one shared description of where the river drops, used by the terrain, the water
+ * surfaces, the post (underwater test), the walker and the flora. No three.js here, so terrain / water / materials
+ * can all import it without cycles. Every function has a GLSL twin in FALLS_GLSL; keep them in step.
+ *
+ * Frame at the lip (on the river centre line, z = LIP_Z): a = metres downstream along the flow there, c = metres
+ * toward the left bank (looking downstream; the left bank is the outside of the bend, +x / +z).
+ *
+ *   upper river (level 0) -> sill shallows over the lip -> brink (d = BRINK_D) -> 5.5 m free fall
+ *   -> plunge pool (rounded box a 0..POOL_A, |c| < POOL_W, deepest under the impact) -> lower river (level -H)
+ *   that keeps following the channel centre line round the bend to the map edge.
+ *
+ * d = signed distance (m) from the wall of the lowered ground, positive into the upper ground. The terrain steps
+ * down over d 0..1.4 along the pool walls (hidden behind the basalt face mesh, falls.ts) and over ~4.5 m along the
+ * lower corridor walls. A cut gully (the "ramp") on the right bank (inside of the bend, where the walk trail comes
+ * down) descends from the upper bank to the pool shore at walkable grade.
+ */
+import { riverCenterX, riverPerpDist, riverSlopeX } from './channel';
+
+export const FALLS_H = 5.5;
+const LIP_Z = 29.0;
+export const POOL_A = 10.5, POOL_W = 6.8, POOL_R = 3.0;
+const COR_W = 8.6;
+/** brink: where the river surface ends and the sheet leaves the rock (distance back from the pool wall) */
+export const BRINK_D = 1.3;
+/** right-bank gully: centre line c, from a0 (top) to a1 (bottom), flat half-width, edge blend */
+export const RAMP = { c: -10.2, a0: -3.0, a1: 12.5, half: 1.35, blend: 1.5 };
+
+export const FALLS = (() => {
+  const x = riverCenterX(LIP_Z), sl = riverSlopeX(LIP_Z), len = Math.hypot(sl, 1);
+  const fx = sl / len, fz = 1 / len;
+  return { x, z: LIP_Z, fx, fz, lx: fz, lz: -fx };
+})();
+
+export function fallsLocal(x: number, z: number): { a: number; c: number } {
+  const dx = x - FALLS.x, dz = z - FALLS.z;
+  return { a: dx * FALLS.fx + dz * FALLS.fz, c: dx * FALLS.lx + dz * FALLS.lz };
+}
+export function fallsWorld(a: number, c: number): { x: number; z: number } {
+  return { x: FALLS.x + FALLS.fx * a + FALLS.lx * c, z: FALLS.z + FALLS.fz * a + FALLS.lz * c };
+}
+
+function ss(e0: number, e1: number, x: number) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
+
+/** rounded box (pool), positive outside */
+export function poolSd(a: number, c: number): number {
+  const qa = Math.abs(a - POOL_A * 0.5) - POOL_A * 0.5 + POOL_R, qc = Math.abs(c) - POOL_W + POOL_R;
+  return Math.hypot(Math.max(qa, 0), Math.max(qc, 0)) + Math.min(Math.max(qa, qc), 0) - POOL_R;
+}
+/** lower corridor along the channel, closed off upstream of the pool middle */
+function corridorSd(x: number, z: number, a: number): number {
+  return riverPerpDist(x, z) - COR_W + Math.max(0, 6.0 - a) * 3.0;
+}
+
+/** height of the basalt sill under the water at the lip, across the channel: one deep chute, two thin ribbons */
+export function lipRockY(c: number): number {
+  const b = (m: number, w: number) => 1 - ss(w, w + 0.55, Math.abs(c - m));
+  return 0.26 - 0.70 * b(0.35, 1.75) - 0.44 * b(-3.75, 0.5) - 0.36 * b(3.85, 0.38)
+    + 0.05 * Math.sin(c * 3.1) * Math.sin(c * 1.3 + 0.7);
+}
+
+export interface FallsField { a: number; c: number; d: number; dPool: number; low: number; ramp: number; cliff: number }
+
+/** the full field at (x, z). low = 0 upper ground .. 1 fully lowered by FALLS_H */
+export function fallsField(x: number, z: number): FallsField {
+  const { a, c } = fallsLocal(x, z);
+  const dPool = poolSd(a, c);
+  const dCor = corridorSd(x, z, a);
+  const d = Math.min(dPool, dCor);
+  const boxDom = ss(0.4, 1.6, dCor - dPool);
+  const wt = 4.5 + (1.4 - 4.5) * boxDom;
+  let low = 1 - ss(0, wt, d);
+  // gully down the right bank: lowness follows the path parameter (walkable ~22 deg)
+  const t = Math.min(1, Math.max(0, (a - RAMP.a0) / (RAMP.a1 - RAMP.a0)));
+  const ramp = (1 - ss(RAMP.half, RAMP.half + RAMP.blend, Math.abs(c - RAMP.c))) * ss(RAMP.a0 - 2.0, RAMP.a0, a) * (1 - ss(RAMP.a1, RAMP.a1 + 2.5, a));
+  low = Math.max(low, ramp * t);
+  // the band of terrain hidden behind the basalt face mesh (pool walls only, not the corridor or the gully)
+  const cliff = (dPool > -0.12 && dPool < 1.5 && dCor - dPool > 1.6 && a < POOL_A - 1.7 && low > 0.004 && low < 0.996) ? 1 : 0;
+  return { a, c, d, dPool, low, ramp, cliff };
+}
+
+/** 0 on the upper river, 1 where the water stands at the lower level (sharp at the brink) */
+export function fallsWaterLow(f: FallsField): number {
+  const edge = 1 - ss(BRINK_D - 0.03, BRINK_D + 0.03, f.d);
+  return Math.max(edge, ss(0.05, 0.25, f.low * FALLS_H));
+}
+/** water surface level offset (0 above the falls, -FALLS_H below) */
+export function fallsLevel(x: number, z: number): number {
+  return -FALLS_H * fallsWaterLow(fallsField(x, z));
+}
+
+/** terrain edit: lower by the field, deepen the plunge pool, raise the sill to the lip rock */
+export function applyFallsTerrain(x: number, z: number, y: number): number {
+  if (z < 17) return y;
+  const f = fallsField(x, z);
+  // sill: the bed rises to the lip rock over the last ~5 m above the brink (the river shoals onto the lip)
+  if (f.a > -7 && f.a < 0.6 && Math.abs(f.c) < 7.5) {
+    const w = ss(-7, -2.0, f.a) * (1 - ss(5.6, 7.5, Math.abs(f.c)));
+    const ly = lipRockY(f.c) + Math.max(0, -f.a - 2.0) * -0.07;
+    y = y + (Math.max(y, ly) - y) * w;
+    if (f.a > -2.2) y = y + (ly - y) * w * ss(-2.2, -1.4, f.a) * (1 - ss(4.9, 6.2, Math.abs(f.c)));
+  }
+  y -= FALLS_H * f.low;
+  if (f.low > 0.5) {
+    // plunge pool: scoured deepest under the impact, shoaling toward the outlet
+    const bowl = Math.exp(-(((f.a - 3.0) / 3.4) ** 2) - ((f.c / 4.4) ** 2));
+    y -= 2.1 * bowl * ss(0.5, 1.0, f.low);
+    // a cobble bar on the inside (right) shore below the gully, so the bottom of the path is a beach
+    const bar = Math.exp(-(((f.a - 9.5) / 3.5) ** 2) - (((f.c + 6.6) / 2.4) ** 2));
+    y += 0.55 * bar;
+  }
+  return y;
+}
+
+/** trees / understory stay off the walls, the pool and the gully */
+export function inFallsClearing(x: number, z: number): boolean {
+  if (z < 17) return false;
+  const f = fallsField(x, z);
+  if (f.dPool < 2.4 && f.a > -3.5) return true;
+  if (f.ramp > 0.05 && Math.abs(f.c - RAMP.c) < RAMP.half + 0.9) return true;
+  if (f.low > 0.02 && f.low < 0.98 && f.ramp < 0.05) return true;   // the steep corridor walls
+  return false;
+}
+
+/** walk-mode bounds: the gorge rectangle plus the falls basin, gully and lower reach */
+export function fallsWalkable(x: number, z: number): boolean {
+  if (z < 17 || z > 40.5 || x < -36) return false;
+  const f = fallsField(x, z);
+  return f.a > -6 && (f.dPool < 3.5 || f.ramp > 0.02 || f.low > 0.02 || riverPerpDist(x, z) < COR_W + 1.5);
+}
+
+const g = (v: number) => v.toFixed(6);
+/** GLSL twin (needs RIVER_CX_GLSL first). sl_falls(xz) -> vec4(a, c, low, waterLow); sl_fallsLevel(xz) */
+export const FALLS_GLSL = /* glsl */ `
+#ifndef SL_FALLS
+#define SL_FALLS
+const float SL_FALLS_H = ${g(FALLS_H)};
+const vec2 SL_FALLS_O = vec2(${g(FALLS.x)}, ${g(FALLS.z)});
+const vec2 SL_FALLS_F = vec2(${g(FALLS.fx)}, ${g(FALLS.fz)});
+const vec2 SL_FALLS_L = vec2(${g(FALLS.lx)}, ${g(FALLS.lz)});
+float sl_fss(float e0, float e1, float x){ float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+vec2 sl_fallsAC(vec2 xz){ vec2 d = xz - SL_FALLS_O; return vec2(dot(d, SL_FALLS_F), dot(d, SL_FALLS_L)); }
+float sl_poolSd(vec2 ac){
+  vec2 q = abs(ac - vec2(${g(POOL_A * 0.5)}, 0.0)) - vec2(${g(POOL_A * 0.5)}, ${g(POOL_W)}) + ${g(POOL_R)};
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - ${g(POOL_R)};
+}
+float sl_fallsLipY(float c){
+  float b0 = 1.0 - sl_fss(1.75, 2.30, abs(c - 0.35));
+  float b1 = 1.0 - sl_fss(0.50, 1.05, abs(c + 3.75));
+  float b2 = 1.0 - sl_fss(0.38, 0.93, abs(c - 3.85));
+  return 0.26 - 0.70 * b0 - 0.44 * b1 - 0.36 * b2 + 0.05 * sin(c * 3.1) * sin(c * 1.3 + 0.7);
+}
+// x = a, y = c, z = terrain lowness, w = water lowness
+vec4 sl_falls(vec2 xz){
+  vec2 ac = sl_fallsAC(xz);
+  if (xz.y < 17.0) return vec4(ac, 0.0, 0.0);
+  float dPool = sl_poolSd(ac);
+  float sl = sl_riverSlope(xz.y);
+  float perp = abs(xz.x - sl_riverCX(xz.y)) / sqrt(1.0 + sl * sl);
+  float dCor = perp - ${g(COR_W)} + max(0.0, 6.0 - ac.x) * 3.0;
+  float d = min(dPool, dCor);
+  float boxDom = sl_fss(0.4, 1.6, dCor - dPool);
+  float wt = mix(4.5, 1.4, boxDom);
+  float low = 1.0 - sl_fss(0.0, wt, d);
+  float t = clamp((ac.x - (${g(RAMP.a0)})) / ${g(RAMP.a1 - RAMP.a0)}, 0.0, 1.0);
+  float ramp = (1.0 - sl_fss(${g(RAMP.half)}, ${g(RAMP.half + RAMP.blend)}, abs(ac.y - (${g(RAMP.c)})))) * sl_fss(${g(RAMP.a0 - 2.0)}, ${g(RAMP.a0)}, ac.x) * (1.0 - sl_fss(${g(RAMP.a1)}, ${g(RAMP.a1 + 2.5)}, ac.x));
+  low = max(low, ramp * t);
+  float edge = 1.0 - sl_fss(${g(BRINK_D - 0.03)}, ${g(BRINK_D + 0.03)}, d);
+  float wl = max(edge, sl_fss(0.05, 0.25, low * SL_FALLS_H));
+  return vec4(ac, low, wl);
+}
+float sl_fallsLevel(vec2 xz){ return -SL_FALLS_H * sl_falls(xz).w; }
+/** terrain band hidden behind the basalt face mesh */
+float sl_fallsCliffBand(vec2 xz){
+  if (xz.y < 17.0) return 0.0;
+  vec4 f = sl_falls(xz);
+  float dPool = sl_poolSd(f.xy);
+  float sl = sl_riverSlope(xz.y);
+  float perp = abs(xz.x - sl_riverCX(xz.y)) / sqrt(1.0 + sl * sl);
+  float dCor = perp - ${g(COR_W)} + max(0.0, 6.0 - f.x) * 3.0;
+  return (dPool > -0.12 && dPool < 1.5 && dCor - dPool > 1.6 && f.x < ${g(POOL_A - 1.7)} && f.z > 0.004 && f.z < 0.996) ? 1.0 : 0.0;
+}
+#endif
+`;

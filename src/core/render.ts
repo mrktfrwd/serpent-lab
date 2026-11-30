@@ -17,7 +17,7 @@ import {
   WebGLRenderTarget, type IUniform, type Texture,
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
-import { WATER, RIVER_HEIGHT_GLSL } from '../water/river';
+import { WATER, RIVER_HEIGHT_GLSL, waterLevelAt } from '../water/river';
 import { CANOPY_GOBO_GLSL } from '../world/materials';
 
 const FSQ_VS = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -200,7 +200,9 @@ export class Renderer {
     gl.shadowMap.needsUpdate = false;
 
     // 1b. Half-Res Planar River Mirror Reflection pass (reuses shadow map -> ~1.2 ms on M4 Metal!)
-    const waterY = WATER.uLevel.value;
+    // mirror the surface the eye is over: the upper river, or the plunge pool / lower river below the falls
+    const waterY = waterLevelAt(cam.position.x, cam.position.z);
+    WATER.uReflLevel.value = waterY;
     const doRefl = this.planarRefl && !this.aoDebug && cam.position.y > waterY + 0.08 && water.children.some((c) => c.visible);
     WATER.uHasRefl.value = doRefl ? 1 : 0;
     if (doRefl) {
@@ -271,7 +273,7 @@ export class Renderer {
 
     const sp = SKY.uSunDir.value.clone().multiplyScalar(1000).add(cam.position).project(cam);
     const facing = new Vector3(0, 0, -1).applyQuaternion(cam.quaternion).dot(SKY.uSunDir.value);
-    const shaftAmt = cam.position.y < WATER.uLevel.value ? 0 : Math.max(0, facing) ** 1.6 * SKY.uBreak.value;
+    const shaftAmt = cam.position.y < waterLevelAt(cam.position.x, cam.position.z) ? 0 : Math.max(0, facing) ** 1.6 * SKY.uBreak.value;
     this.shaftM.uniforms.tC.value = this.compRT.texture;
     this.shaftM.uniforms.tD.value = this.compRT.depthTexture;
     this.shaftM.uniforms.sun.value.set(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5);
@@ -467,6 +469,7 @@ ${CANOPY_GOBO_GLSL}
  */
 vec3 sl_canopyRays(vec3 ro, vec3 rd, float dist){
   float tMax = min(dist, 30.0);
+  float wl0 = sl_waterLevel(ro.xz);                                 // mist layers on the water the eye is over
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uT * 0.618);
   float acc = 0.0;
   const int N = 12;
@@ -477,7 +480,7 @@ vec3 sl_canopyRays(vec3 ro, vec3 rd, float dist){
     float g = sw_canopyGobo(q, uSunDir, uT);
     // open-gap haze is broad and soft; under the closed canopy only the fleck holes carry light
     float lit = smoothstep(0.80, 1.10, g);
-    float dens = 0.35 + 0.65 * exp(-max(q.y - uLevel - 0.4, 0.0) * 0.16);   // mist layered by height
+    float dens = 0.35 + 0.65 * exp(-max(q.y - wl0 - 0.4, 0.0) * 0.16);   // mist layered by height
     acc += lit * dens * smoothstep(0.0, 1.5, t);                    // not in the eye
   }
   acc *= tMax / float(N);
@@ -549,7 +552,7 @@ void main(){
     col = mix(col, uw, under);
   }
   if (under < 0.001 && d < 1.0) {
-    float hk = exp(-max(wp.y - uLevel, 0.0) * 0.13);
+    float hk = exp(-max(wp.y - sl_waterLevel(wp.xz), 0.0) * 0.13);
     float fog = 1.0 - exp(-max(dist - uFogStart, 0.0) * uFogDens * (0.48 + 0.65 * hk));
     float sd = max(dot(rd, uSunDir), 1e-4);
     vec3 fc = vec3(0.24, 0.28, 0.26) + vec3(0.66, 0.50, 0.26) * pow(sd, 3.6) * 0.85 * uBreak;

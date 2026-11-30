@@ -10,7 +10,7 @@ import path from 'node:path';
 const out = process.argv[2] ?? 'artifacts/probe/phen_body.jpg';
 fs.mkdirSync(path.dirname(out), { recursive: true });
 const browser = await puppeteer.launch({
-  executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, protocolTimeout: 600000,
+  executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, protocolTimeout: 600000,
   args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--window-size=1200,800'], defaultViewport: { width: 1200, height: 800 },
 });
 const errors = [];
@@ -21,15 +21,15 @@ try {
   await page.goto(`${process.env.URL ?? 'http://localhost:4210/'}?test&clean=1`, { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction('window.__lab?.ready', { timeout: 60000 });
   const times = (process.env.TIMES ?? '1,4,5.6').split(',').map(Number);
-  const rows = [['whole', 'pbr', 2.4, -1], ['haunch', 'pbr', 0.9, 2], ['haunch', 'clay', 0.9, 2], ['shoulder', 'clay', 0.9, 0]];
+  const rows = JSON.parse(process.env.ROWS ?? 'null') ?? [['whole', 'pbr', 2.4, -1], ['haunch', 'pbr', 0.9, 2], ['haunch', 'clay', 0.9, 2], ['shoulder', 'clay', 0.9, 0]];
   const panels = [];
-  for (const [part, shade, dist, leg] of rows) {
+  for (const [part, shade, dist, leg, yawOffset = Math.PI / 2] of rows) {
     for (const t of times) {
-      await page.evaluate(({ t, shade, dist, leg }) => {
+      await page.evaluate(({ t, shade, dist, leg, yawOffset }) => {
         const L = window.__lab, P = window.__phen, g = window.__serpent.gorge;
         L.scenario('phenacodus_run', true);
         L.simOnly(t); L.play(1 / 60);
-        const h = P.heading, yaw = h + Math.PI / 2;   // the animal's left side
+        const h = P.heading, yaw = h + yawOffset;
         const tg = leg < 0 ? [P.root.x, P.rootY - 0.05, P.root.z]
           : (() => { const l = P.legs[leg]; return [(l.joint.x + l.knee.x) / 2, (l.joint.y + l.knee.y) / 2, (l.joint.z + l.knee.z) / 2]; })();
         let pitch = 0.08;
@@ -40,7 +40,7 @@ try {
         L.setShade(shade);
         L.setCam({ target: tg, yaw, pitch, dist, fov: 35 });
         L.setDof(0);
-      }, { t, shade, dist, leg });
+      }, { t, shade, dist, leg, yawOffset });
       panels.push({ label: `t${t} ${part} · ${shade}`, image: await page.screenshot({ encoding: 'base64', type: 'jpeg', quality: 92 }) });
     }
   }
@@ -64,6 +64,7 @@ try {
   }, panels, n, PW, PH);
   fs.writeFileSync(out, Buffer.from(data, 'base64'));
   console.log(out, errors.length ? `ERRORS ${errors.length}: ${errors.slice(0, 3).join(' | ')}` : '0 errors');
+  if (errors.length) process.exitCode = 1;
 } finally {
   await browser.close();
 }

@@ -15,6 +15,8 @@ import { Vector3 } from 'three';
 export interface AudioWorld {
   riverDist: (x: number, z: number) => { d: number; x: number; z: number };   // nearest water point + distance
   riffle: { x: number; z: number };
+  /** brink of the downstream falls, if the gorge has one */
+  falls?: { x: number; y: number; z: number };
 }
 
 type Surface = 'mud' | 'litter' | 'water';
@@ -35,6 +37,7 @@ export class Soundscape {
   private rasp!: GainNode;
   private raspPan!: PannerNode;
   private noise!: AudioBuffer;
+  private fallsGain: GainNode | null = null;
   private nextInsect = 0;
   private nextDrip = 0;
   private t = 0;
@@ -76,6 +79,18 @@ export class Soundscape {
     this.windFilt = this.filt('bandpass', 520, 0.6);
     this.loop().connect(this.windFilt).connect(this.windGain).connect(this.muffle);
     this.lfo(this.windFilt.frequency, 0.07, 260);
+    if (this.world.falls) {
+      const f = this.world.falls;
+      this.fallsGain = ctx.createGain(); this.fallsGain.gain.value = 0;
+      const pan = this.panner(); pan.refDistance = 8; pan.rolloffFactor = 0.7;
+      pan.positionX.value = f.x; pan.positionY.value = f.y; pan.positionZ.value = f.z;
+      const roar = this.loop(), hiss = this.loop();
+      const lp = this.filt('lowpass', 380, 0.6), bp = this.filt('bandpass', 1600, 0.55);
+      const hissG = ctx.createGain(); hissG.gain.value = 0.35;
+      roar.connect(lp).connect(this.fallsGain);
+      hiss.connect(bp).connect(hissG).connect(this.fallsGain);
+      this.fallsGain.connect(pan).connect(this.muffle);
+    }
     // wading drag (filtered noise, level follows speed in water)
     this.wadeGain = ctx.createGain(); this.wadeGain.gain.value = 0;
     this.loop().connect(this.filt('bandpass', 1300, 0.9)).connect(this.wadeGain).connect(this.muffle);
@@ -115,6 +130,11 @@ export class Soundscape {
     this.riverGain.gain.setTargetAtTime(0.10 + 0.55 / (1 + rv.d * 0.35), now, 0.2);
     const rd = Math.hypot(eye.x - this.world.riffle.x, eye.z - this.world.riffle.z);
     this.riffleGain.gain.setTargetAtTime(0.25 / (1 + rd * 0.25), now, 0.2);
+    if (this.fallsGain && this.world.falls) {
+      const f = this.world.falls;
+      const d = Math.hypot(eye.x - f.x, eye.y - f.y, eye.z - f.z);
+      this.fallsGain.gain.setTargetAtTime(0.5 / (1 + d * 0.085), now, 0.35);
+    }
     // wind gusts
     this.windGain.gain.setTargetAtTime(0.035 + 0.035 * (0.5 + 0.5 * Math.sin(this.t * 0.13) * Math.sin(this.t * 0.051)), now, 0.5);
     // under water: everything muffled, the river becomes a rumble

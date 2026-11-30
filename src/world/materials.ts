@@ -10,7 +10,8 @@ import { Vector4,
   RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type IUniform,
 } from 'three';
 import { NOISE_GLSL } from './sky';
-import { RIVER_CX_GLSL } from '../water/river';
+import { RIVER_CX_GLSL } from '../water/channel';
+import { FALLS_GLSL } from '../water/falls_field';
 
 export const SCAN = {
   tBark: { value: null as Texture | null }, tBarkN: { value: null as Texture | null },
@@ -80,6 +81,8 @@ export const WORLD = {
   tTrail: { value: null } as IUniform<Texture | null>,
   /** walk mode: walker feet (xyz) + 1 when walking -> plants bend away from the body */
   uWalker: { value: new Vector4(0, -100, 0, 0) } as IUniform<Vector4>,
+  /** recent canopy-drip impacts: xz and strength in w. Zero while the orbit cameras are up. */
+  uDrips: { value: Array.from({ length: 8 }, () => new Vector4(0, -20, 0, 0)) } as IUniform<Vector4[]>,
 };
 
 /** Gently swaying rainforest canopy dappled-sunlight gobo shared by world & creature shaders! */
@@ -102,6 +105,7 @@ float sw_canopyGobo(vec3 wp, vec3 sunDir, float t) {
 
 const COMMON_PARS = /* glsl */ `
 uniform float uWaterY, uTime, uSunAmt; uniform vec3 uSunDir;
+uniform vec4 uDrips[8];
 uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft, tTrail;
 uniform float uScan;
 varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;
@@ -110,6 +114,10 @@ varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;
 ${NOISE_GLSL}
 #endif
 ${CANOPY_GOBO_GLSL}
+${RIVER_CX_GLSL}
+${FALLS_GLSL}
+/** still-water level here (upper river, or the plunge pool / lower river below the ledge falls) */
+float sl_wy(vec2 xz){ return uWaterY + sl_fallsLevel(xz); }
 vec3 sw_nW = vec3(0.0), sw_emissive = vec3(0.0);
 float sw_specK = 1.0, sw_diffK = 1.0, sw_gobo = 1.0, sw_dspecK = 1.0;
 
@@ -184,11 +192,21 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.0 });
   return inject(m, /* glsl */ `
     vec3 p = vWPos, n = normalize(vWNrm);
-    float above = p.y - uWaterY;
+    // the step down at the pool walls is drawn by the basalt face mesh (falls.ts); the coarse terrain under it goes
+    if (p.z > 17.0 && sl_fallsCliffBand(p.xz) > 0.5) discard;
+    float above = p.y - sl_wy(p.xz);
     float mac = sw_fbm(p.xz * 0.14);
     float micro = sw_fbm(p.xz * 0.95 + 4.2);
     float pebble = sw_fbm(p.xz * 2.6 - 1.7);
     float wet = 1.0 - smoothstep(0.08, 0.50 + mac * 0.18, above);
+    float dripWet = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float r = length(p.xz - uDrips[i].xz);
+      float blob = uDrips[i].w * (1.0 - smoothstep(0.05, 0.40, r));
+      float ring = uDrips[i].w * smoothstep(0.06, 0.11, r) * (1.0 - smoothstep(0.11, 0.22, r));
+      dripWet += blob + ring * 0.7;
+    }
+    wet = clamp(wet + dripWet, 0.0, 1.0);
     float sub = 1.0 - smoothstep(-0.08, 0.06, above);
     float steep = 1.0 - smoothstep(0.52, 0.88, n.y);
 
@@ -220,12 +238,29 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     {
       vec2 tuv = (p.xz + 42.0) / 84.0;
       float tr = texture2D(tTrail, tuv).r;
-      trail = smoothstep(0.25, 0.75, tr + (sw_fbm(p.xz * 3.1) - 0.5) * 0.45) * (1.0 - sub);
+      trail = smoothstep(0.25, 0.75, tr + (sw_fbm(p.xz * 3.1) - 0.5) * 0.45) * (1.0 - sub) * step(max(abs(p.x), abs(p.z)), 41.5);
     }
     moss *= 1.0 - trail;
     vec3 trodden = mix(vec3(0.060, 0.044, 0.028), vec3(0.092, 0.070, 0.046), micro) * (0.85 + 0.3 * sMud.r);
     col = mix(col, trodden * mix(1.0, 0.6, wet), trail * 0.85);
     col = mix(col, oliveMoss, moss * (1.0 - wet * 0.68));
+    // falls basin: the steep walls of the corridor / gully are bedded basalt (strata, joints, moss on the ledges),
+    // matching the face mesh, not a smooth 50 deg soil slope
+    if (p.z > 17.0) {
+      vec4 ff = sl_falls(p.xz);
+      float wallK = smoothstep(0.25, 0.7, steep) * smoothstep(17.0, 21.0, p.z) * (1.0 - smoothstep(0.96, 1.0, ff.z) * (1.0 - smoothstep(0.6, 0.85, steep)));
+      if (wallK > 0.001) {
+        float strata = sw_fbm(vec2(p.y * 2.3, (p.x + p.z) * 0.15));
+        float band = smoothstep(0.30, 0.70, fract(p.y * 0.9 + strata * 1.4 + sw_fbm(p.xz * 0.6) * 0.8));
+        float joint = smoothstep(0.86, 0.97, abs(sin((p.x * 0.74 - p.z * 0.67) * 4.3 + strata * 3.0)));
+        vec3 basalt = mix(vec3(0.030, 0.034, 0.036), vec3(0.088, 0.094, 0.092), band * 0.22 + mac * 0.55 + micro * 0.23) * sSt;
+        basalt *= 1.0 - joint * 0.55;
+        float ledge = smoothstep(0.35, 0.72, n.y) * smoothstep(0.38, 0.70, micro * 0.6 + band * 0.5);
+        basalt = mix(basalt, oliveMoss * 0.85, ledge * 0.75 * (1.0 - wet * 0.6));
+        col = mix(col, basalt, wallK * (1.0 - sub));
+        sw_nW = normalize(mix(sw_nW, nSt, wallK));
+      }
+    }
     col *= mix(1.0, 0.42, max(wet, puddle * 0.85) * (1.0 - sub * 0.45));
     if (sub > 0.02) {
       float depth = max(0.0, -above);
@@ -246,7 +281,7 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     sw_dspecK = mix(1.0, 0.32, max(wet, puddle));
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-gorge-terrain-v9');
+  `, 'sl-gorge-terrain-v15');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */
@@ -254,7 +289,7 @@ export function boulderMaterial(): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.0 });
   return inject(m, /* glsl */ `
     vec3 p = vWPos, n = normalize(vWNrm);
-    float above = p.y - uWaterY;
+    float above = p.y - sl_wy(p.xz);
     float mac = sw_fbm(p.xz * 0.85 + p.y * 0.55);
     float fine = sw_fbm(p.xz * 3.8 + p.y * 3.2);
     float wet = 1.0 - smoothstep(0.16, 0.54 + mac * 0.16, above);
@@ -276,7 +311,59 @@ export function boulderMaterial(): MeshStandardMaterial {
     sw_specK = mix(0.85, 1.55, wet);
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-boulder-v5b');
+  `, 'sl-boulder-v6');
+}
+
+/**
+ * Columnar basalt of the falls face and lip (docs/art/frames/waterfall/W2, W3): near-black and glossy where the spray
+ * and seepage keep it wet (beside the sheet, low on the face, along vertical seep streaks), cool dark slate where it
+ * dries higher up and away from the water; deep olive moss cushions on the ledge tops and the drier upper face, dark
+ * liverwort films on wet verticals. Joint lines between the columns and the strata ledges are darkened (AO-ish).
+ */
+export function fallsRockMaterial(): MeshStandardMaterial {
+  const m = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.0, vertexColors: true });
+  return inject(m, /* glsl */ `
+    vec3 p = vWPos, n = normalize(vWNrm);
+    vec4 fl = sl_falls(p.xz);
+    float wy = sl_wy(p.xz);
+    float above = p.y - wy;
+    // vertex colour: r = cavity / joint occlusion, g = ledge-top (moss) mask, b = column id
+    float cav = clamp(vVCol.r, 0.0, 1.0), ledge = clamp(vVCol.g, 0.0, 1.0), col = vVCol.b;
+    float mac = sw_fbm(p.xz * 0.6 + p.y * 0.42 + col * 3.1);
+    float fine = sw_fbm(vec2(p.x * 2.3 + p.z * 1.9, p.y * 1.6));
+    // wetness: splash line at the pool, spray beside the sheet (stronger low down), vertical seep streaks
+    float nearSheet = exp(-max(0.0, abs(fl.y) - 2.0) / 2.4) * step(-2.5, fl.x) * (1.0 - smoothstep(6.0, 10.0, fl.x));
+    float spray = nearSheet * mix(0.45, 1.0, smoothstep(-0.5, -4.5, p.y - uWaterY));
+    float seep = smoothstep(0.55, 0.8, sw_n2(vec2((p.x - p.z) * 1.3 + col * 7.0, p.y * 0.12))) * smoothstep(0.2, -2.0, p.y - uWaterY);
+    float splash = 1.0 - smoothstep(0.25, 0.9 + mac * 0.3, above);
+    float wet = clamp(max(max(spray, seep * 0.85), splash) + 0.12, 0.0, 1.0);
+    vec3 nSt = n;
+    vec3 sSt = uScan > 0.5 ? sw_tri(tStone, tStoneN, p, n, 0.66, mix(1.35, 0.6, wet), nSt) : vec3(1.0);
+    sw_nW = nSt;
+    vec3 slate = mix(vec3(0.050, 0.054, 0.056), vec3(0.150, 0.156, 0.152), mac * 0.75 + fine * 0.3);
+    slate *= 0.86 + 0.28 * fract(col * 13.7);                         // column-to-column tone
+    vec3 rock = slate * sSt;
+    // moss: ledge tops and up-facing facets, mostly on the drier rock; liverwort film on the wet verticals
+    float up = smoothstep(0.45, 0.85, n.y);
+    float moss = clamp(max(ledge, up) * smoothstep(0.30, 0.68, mac * 0.7 + fine * 0.4) * (1.0 - spray * 0.55), 0.0, 1.0);
+    moss *= smoothstep(0.08, 0.35, above);
+    vec3 olive = mix(vec3(0.036, 0.062, 0.020), vec3(0.090, 0.128, 0.040), fine);
+    float liver = (1.0 - up) * wet * smoothstep(0.45, 0.75, fine) * 0.55;
+    vec3 c = mix(rock, vec3(0.020, 0.032, 0.012), liver);
+    c = mix(c, olive, moss * 0.88);
+    c *= mix(1.0, 0.40, wet * (1.0 - moss * 0.6));                      // wet basalt goes near-black
+    c *= mix(0.42, 1.0, cav);
+    if (above < 0.06) {
+      float ca = sw_caustic(p.xz + vec2(0.0, -uTime * 0.35), uTime) * exp(-max(0.0, -above) * 0.88) * uSunAmt;
+      c += vec3(0.20, 0.15, 0.06) * ca * (1.0 - smoothstep(-0.08, 0.06, above)) * 0.45;
+    }
+    diffuseColor.rgb = max(c, vec3(0.008));
+    roughnessFactor = mix(mix(0.66, 0.80, moss), 0.17, wet * (1.0 - moss * 0.7));
+    sw_specK = mix(0.75, 1.5, wet) * mix(0.55, 1.0, cav);
+    sw_dspecK = mix(1.0, 0.6, wet);
+    sw_diffK = 0.92;
+    sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
+  `, 'sl-falls-basalt-v2');
 }
 
 /** Hero gnarled cypress bark: deep umber crevices, silver-taupe bark ridges, velvety emerald moss & lichen (A1/B1/C1). */
@@ -420,6 +507,9 @@ export function floraMaterial(
     diffuseColor.rgb = fTex.rgb * 1.05 * (diffuseColor.rgb / vec3(0.09, 0.17, 0.05));
     // the atlas is a touch lime for this palette (backlit from below it read neon): pull ~18 % toward its luminance
     diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.30, 0.59, 0.11))), diffuseColor.rgb, 0.82);
+    // a raised midrib so an arm's-length frond is a leaf, not a flat card
+    float rachis = smoothstep(0.055, 0.0, abs(vMUv.x - 0.5));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.55, 0.85) + vec3(0.01, 0.015, 0.0), rachis * 0.65);
   ` : cutout === 'moss' ? /* glsl */ `
     vec4 mTex = texture2D(tMossTuft, vMUv);
     if (mTex.a < 0.36) discard;
@@ -550,5 +640,5 @@ export function floraMaterial(
     sw_specK = ${cutout === 'litter' ? '1.65' : (cutout === 'fern' || cutout === 'fern_dense') ? '0.52' : cutout === 'broadleaf' ? '0.42' : '0.28'};
     sw_diffK = 1.18;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, `sl-flora-v6-${cutout}-${tint.join('-')}`, swayVert);
+  `, `sl-flora-v7-${cutout}-${tint.join('-')}`, swayVert);
 }

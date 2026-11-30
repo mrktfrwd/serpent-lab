@@ -15,9 +15,13 @@ import { MeshBVH } from 'three-mesh-bvh';
 import {
   boulderMaterial, cypressBarkMaterial, fallenLogMaterial, floraMaterial, fungiMaterial, gorgeTerrainMaterial, WORLD,
 } from './materials';
-import { riverCenterX, riverPerpDist, riverSlopeX, RIVER_HALF_WIDTH } from '../water/river';
+import { riverCenterX, riverPerpDist, RIVER_HALF_WIDTH } from '../water/river';
 import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
 import { buildUnderstory, frond } from './understory';
+import { gorgeHeightAt } from './terrain';
+import { fallsField, fallsLevel, fallsWorld, inFallsClearing, POOL_W } from '../water/falls_field';
+const POOL_RIM_C = POOL_W - 2.5;
+import { makeFallsLandform } from './falls';
 
 export interface Occluder { x: number; z: number; r: number; y0: number; y1: number }
 export interface SpineNode { p: Vector3; r: number }
@@ -46,10 +50,6 @@ function hash2(x: number, z: number): number {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
   return s - Math.floor(s);
 }
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
 
 /**
  * Memoised downward ray onto the collider from 1.6 m above the terrain (so the overhead bough is never hit).
@@ -74,42 +74,7 @@ function makeSurfaceTop(bvh: MeshBVH) {
   };
 }
 
-export function gorgeHeightAt(x: number, z: number): number {
-  const cx = riverCenterX(z);
-  const sl = riverSlopeX(z);
-  // distance across the channel (perpendicular): past the set the channel bends hard away (river.ts)
-  const dx = (x - cx) / Math.sqrt(1 + sl * sl);
-  const adx = Math.abs(dx);
-  const bankT = smoothstep(RIVER_HALF_WIDTH * 0.42, RIVER_HALF_WIDTH * 1.28, adx);
-  const ridgeT = smoothstep(RIVER_HALF_WIDTH * 1.15, 22.0, adx);
-  let y = -1.32 + bankT * 1.95 + ridgeT * 4.8;
-  // an irregular waterline: small bays and points along the bank (the smooth profile drew a ruler-straight shore)
-  const shoreZone = bankT * (1 - bankT) * 4;
-  y += shoreZone * (Math.sin(x * 0.9 + z * 1.7) * Math.sin(z * 0.63 - x * 0.4) * 0.17 + Math.sin(x * 2.1 - z * 1.3) * 0.05);
-
-  const shoal = Math.exp(-(((z - 8.2) / 4.6) ** 2)) * Math.exp(-(((dx + 1.4) / 5.2) ** 2));
-  y += shoal * 0.84;
-
-  // the far hills rise on the banks only: the channel keeps running round the upstream bend (it used to climb out of
-  // the water into a beach at the terrain edge)
-  const farHill = smoothstep(-24, -40, z) * (2.6 + Math.sin(x * 0.16) * 1.2) * smoothstep(0.15, 0.85, bankT);
-  y += farHill;
-  // the gorge closes beyond both bends (forested slopes across the channel, trees on them): a view down the river ends
-  // in mist and forest, never at the terrain edge
-  y += smoothstep(33, 40, z) * 7.0 + smoothstep(-35, -41, z) * 7.0;
-
-  // Muddy constriction bank clearing on left bank around (-6.4, z = 4.2) (E1!)
-  const clearD = Math.hypot(x - (-6.4), z - 4.2);
-  const clearK = 1 - smoothstep(1.2, 4.4, clearD);
-  y = y * (1 - clearK * 0.65) + 0.24 * (clearK * 0.65);
-
-  const undul =
-    Math.sin(x * 0.28 + z * 0.19) * 0.22
-    + Math.cos(x * 0.54 - z * 0.41) * 0.11
-    + Math.sin(x * 1.15 + z * 0.92) * 0.045;
-  y += undul * (0.35 + 0.65 * bankT);
-  return y;
-}
+export { gorgeHeightAt } from './terrain';
 
 function stripForBvh(g: BufferGeometry): BufferGeometry {
   const n = g.index ? g.toNonIndexed() : g.clone();
@@ -434,6 +399,24 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
   collideParts.push(stripForBvh(terrainGeo));
+  // 1b. Terrain beyond the original 84 m square, west and downstream, where the lower river runs on from the falls
+  // basin (same 84/128 m grid so the seams share vertices; seen through fog only, no collider)
+  {
+    const D = 84 / 128;
+    const ext = (x0: number, z0: number, nx: number, nz: number) => {
+      const g = new PlaneGeometry(nx * D, nz * D, nx, nz);
+      g.rotateX(-Math.PI / 2);
+      g.translate(x0 + nx * D / 2, 0, z0 + nz * D / 2);
+      const pa = g.getAttribute('position');
+      for (let i = 0; i < pa.count; i++) pa.setY(i, gorgeHeightAt(pa.getX(i), pa.getZ(i)));
+      g.computeVertexNormals();
+      const m = new Mesh(g, terrainMesh.material);
+      m.receiveShadow = true;
+      root.add(m);
+    };
+    ext(-42 - 48 * D, 42, 48 + 128, 48);          // downstream strip, z 42 -> 73.5
+    ext(-42 - 48 * D, -42 + 64 * D, 48, 64);       // west strip, z 0 -> 42
+  }
 
   // 2. Hero Buttressed Bald-Cypress (cypress.glb) + climbable spine
   const loader = new GLTFLoader();
@@ -637,6 +620,21 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     sc.set(sx, sy, sz);
     cobMats.push(new Matrix4().compose(p, q, sc));
   }
+  // falls basin talus: broken basalt blocks lodged on the steep corridor walls and piled at their foot
+  for (let i = 0; i < 420 && cobMats.length < 2000; i++) {
+    const w = fallsWorld(-2 + hash2(i, 201.3) * 30, (hash2(i, 203.7) - 0.5) * 30);
+    const f = fallsField(w.x, w.z);
+    if (f.low < 0.05 || f.low > 0.97 || f.cliff > 0) continue;
+    if (f.ramp > 0.05 && Math.abs(f.c + 10.2) < 1.9) continue;          // the gully path
+    const y = gorgeHeightAt(w.x, w.z);
+    const e = 0.4, gx = gorgeHeightAt(w.x + e, w.z) - gorgeHeightAt(w.x - e, w.z), gz = gorgeHeightAt(w.x, w.z + e) - gorgeHeightAt(w.x, w.z - e);
+    if (Math.hypot(gx, gz) / (2 * e) < 0.55) continue;
+    const k = 1.6 + hash2(i, 205.1) * 2.6;
+    p.set(w.x, y - 0.12 * k, w.z);
+    q.setFromEuler(new Euler((hash2(i, 207.3) - 0.5) * 0.6, hash2(i, 209.9) * Math.PI * 2, (hash2(i, 211.1) - 0.5) * 0.6));
+    sc.set(k * (0.8 + hash2(i, 213.7) * 0.6), k * (0.7 + hash2(i, 215.3) * 0.7), k * (0.8 + hash2(i, 217.9) * 0.6));
+    cobMats.push(new Matrix4().compose(p, q, sc));
+  }
   const cobMesh = new InstancedMesh(cobbleGeo, bMat, cobMats.length);
   cobMats.forEach((m, i) => cobMesh.setMatrixAt(i, m));
   cobMesh.castShadow = false; cobMesh.receiveShadow = true;
@@ -746,6 +744,33 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       htMats.push(new Matrix4().compose(p, q, sc));
     }
   }
+  // the falls basin: horsetail stands on the pool shore, the cobble bar and the lower banks (heights relative to the
+  // lower water), a few on the rim above the face
+  const basinSpot = (a: number, c: number, lo: number, hi: number) => {
+    const w = fallsWorld(a, c);
+    const y = gorgeHeightAt(w.x, w.z), rel = y - fallsLevel(w.x, w.z);
+    if (rel < lo || rel > hi) return null;
+    const f = fallsField(w.x, w.z);
+    if (f.cliff > 0 || (f.low > 0.03 && f.low < 0.97 && f.ramp < 0.05)) return null;   // not on the walls
+    if (f.ramp > 0.05 && Math.abs(f.c + 10.2) < 1.6) return null;                      // keep the gully path clear
+    const e = 0.35, gx = gorgeHeightAt(w.x + e, w.z) - gorgeHeightAt(w.x - e, w.z), gz = gorgeHeightAt(w.x, w.z + e) - gorgeHeightAt(w.x, w.z - e);
+    if (Math.hypot(gx, gz) / (2 * e) > 0.7) return null;
+    return { x: w.x, y, z: w.z };
+  };
+  for (let cl = 0; cl < 90; cl++) {
+    const a = -4 + hash2(cl, 141.3) * 30, c = (hash2(cl, 143.7) - 0.5) * 26;
+    const stems = 5 + (cl % 4);
+    for (let k = 0; k < stems; k++) {
+      const sp = basinSpot(a + (hash2(cl * 7 + k, 145.1) - 0.5) * 1.1, c + (hash2(cl * 7 + k, 147.9) - 0.5) * 1.1, 0.04, 1.3);
+      if (!sp) continue;
+      const s = 0.7 + hash2(cl * 7 + k, 149.3) * 0.9;
+      occluders.push({ x: sp.x, z: sp.z, r: 0.12, y0: sp.y, y1: sp.y + 1.2 * s });
+      p.set(sp.x, sp.y - 0.05, sp.z);
+      q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(cl * 7 + k, 151.7) * Math.PI * 2);
+      sc.set(s * 1.12, s * (0.88 + hash2(cl * 7 + k, 153.1) * 0.46), s * 1.12);
+      htMats.push(new Matrix4().compose(p, q, sc));
+    }
+  }
   const htMesh = new InstancedMesh(htGeo, htMat, htMats.length);
   htMats.forEach((m, i) => htMesh.setMatrixAt(i, m));
   htMesh.castShadow = false; htMesh.receiveShadow = true;
@@ -813,6 +838,49 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     tfTrunkMats.push(new Matrix4().compose(p, q, sc));
     p.copy(TF_TOP).multiplyScalar(bs).applyQuaternion(q).add(new Vector3(bx, by - 0.1, bz));
     sc.set(bs * 1.45, bs * 1.25, bs * 1.45);
+    p.y -= 0.40 * sc.y - 0.05;
+    fernMats.push(new Matrix4().compose(p, q, sc));
+  }
+  // Young rosettes colonise damp margins in small groups, leaving the worn trail clear.
+  for (let i = 0; i < 64; i++) {
+    const z = -30 + 54 * hash2(i, 129.3);
+    const x = riverCenterX(z) + (i % 2 ? 1 : -1) * (RIVER_HALF_WIDTH + 4 * hash2(i, 99.2));
+    for (let k = 0; k < 3; k++) {
+      const xx = x + hash2(i, k + 10.5) - 0.5, zz = z + hash2(i, k + 20.7) - 0.5;
+      const y = gorgeHeightAt(xx, zz);
+      if (y < 0.09 || y > 1.4 || distToAnyTrail(xx, zz) < 0.55) continue;
+      const size = 0.09 + 0.14 * hash2(i, k + 51.2);
+      p.set(xx, y - 0.36 * size, zz);
+      q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, k + 64.2) * Math.PI * 2);
+      fernMats.push(new Matrix4().compose(p, q, sc.set(size, size * 0.85, size)));
+    }
+  }
+  // falls basin: bank ferns on the shore and lower banks, ferns crowding the rim above the face, tree ferns below
+  for (let i = 0; i < 150; i++) {
+    const rim = i % 3 === 0;
+    const a = rim ? -1 + hash2(i, 161.3) * 11 : -3 + hash2(i, 161.3) * 30;
+    const c = rim ? (hash2(i, 163.7) < 0.5 ? -1 : 1) * (POOL_RIM_C + hash2(i, 165.1) * 3) : (hash2(i, 163.7) - 0.5) * 28;
+    const sp = rim ? (() => { const w = fallsWorld(a, c); const f = fallsField(w.x, w.z); if (f.dPool < 1.9 || f.dPool > 4.5 || f.low > 0.02) return null; return { x: w.x, y: gorgeHeightAt(w.x, w.z), z: w.z }; })()
+      : basinSpot(a, c, 0.2, 2.2);
+    if (!sp) continue;
+    const s = 0.55 + hash2(i, 167.2) * 1.0;
+    occluders.push({ x: sp.x, z: sp.z, r: 1.0 * s, y0: sp.y, y1: sp.y + 0.85 * s });
+    p.set(sp.x, sp.y - 0.14, sp.z);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 169.3) * Math.PI * 2);
+    sc.set(s, s * 0.92, s);
+    fernMats.push(new Matrix4().compose(p, q, sc));
+  }
+  for (let i = 0; i < 16; i++) {
+    const sp = basinSpot(2 + hash2(i, 171.3) * 22, (hash2(i, 173.7) < 0.5 ? -1 : 1) * (7.5 + hash2(i, 175.1) * 5), 0.5, 2.6);
+    if (!sp) continue;
+    const s = 0.8 + hash2(i, 177.1) * 0.6;
+    occluders.push({ x: sp.x, z: sp.z, r: 0.16 * s, y0: sp.y, y1: sp.y + 3.2 * s }, { x: sp.x, z: sp.z, r: 1.6 * s, y0: sp.y + 2.4 * s, y1: sp.y + 4.0 * s });
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 179.3) * Math.PI * 2);
+    p.set(sp.x, sp.y - 0.1, sp.z);
+    sc.set(s, s, s);
+    tfTrunkMats.push(new Matrix4().compose(p, q, sc));
+    p.copy(TF_TOP).multiplyScalar(s).applyQuaternion(q).add(new Vector3(sp.x, sp.y - 0.1, sp.z));
+    sc.set(s * 1.38, s * 1.15, s * 1.38);
     p.y -= 0.40 * sc.y - 0.05;
     fernMats.push(new Matrix4().compose(p, q, sc));
   }
@@ -926,6 +994,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.3) continue;
     if (z > 2 && x < -4 && x > -14) continue;
     if (distToTrail(x, z) < 1.2) continue;
+    if (inFallsClearing(x, z)) continue;
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
     const y = gorgeHeightAt(x, z);
     occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
     const s = 0.72 + hash2(i, 31.3) * 1.05;
@@ -947,6 +1017,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     if (x > -15 && x < -2.5 && z > -1 && z < 13) continue;
     if (distToTrail(x, z) < 1.8) continue;
     if (z > -20 && z < 19 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue; // sparser near the banks
+    if (inFallsClearing(x, z)) continue;
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
     const y = gorgeHeightAt(x, z);
     occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
     const s = 0.8 + hash2(i, 57.7) * 1.1;
@@ -964,6 +1036,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const x = Math.sin(a) * r, z = Math.cos(a) * r;
     if (Math.abs(x) > 41.5 || Math.abs(z) > 41.5) continue;
     if (Math.abs(z) < 34 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.25) continue;   // the river runs on round the bends; across the closures beyond, trees
+    if (inFallsClearing(x, z)) continue;
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
     const y = gorgeHeightAt(x, z);
     const s = 1.35 + hash2(i, 75.3) * 0.9;
     p.set(x, y - 0.8, z);
@@ -978,11 +1052,28 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     const up = i % 2 === 0;
     const z = up ? -35.5 - hash2(i, 81.3) * 5.5 : 34.5 + hash2(i, 81.3) * 6.5;
     const x = -40 + hash2(i, 83.9) * 80;
+    if (inFallsClearing(x, z)) continue;
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
     const y = gorgeHeightAt(x, z);
     const s = 1.15 + hash2(i, 85.1) * 0.9;
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 87.7) * Math.PI * 2);
     sc.set(s, s * (0.95 + hash2(i, 89.3) * 0.4), s);
+    const m = new Matrix4().compose(p, q, sc);
+    bgTrunkMats.push(m);
+    bgCanopyMats.push(m);
+  }
+  // 8e'. Forest on the terrain beyond the square (west and downstream of the falls), clear of the lower river
+  for (let i = 0; i < 300; i++) {
+    const x = -73 + hash2(i, 91.3) * 114, z = 4 + hash2(i, 93.9) * 69;
+    if (x > -41.5 && z < 41.5) continue;
+    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.6) continue;
+    const y = gorgeHeightAt(x, z);
+    if (y < fallsLevel(x, z) + 0.4) continue;
+    const s = 1.1 + hash2(i, 95.1) * 1.0;
+    p.set(x, y - 0.8, z);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 97.7) * Math.PI * 2);
+    sc.set(s, s * (0.95 + hash2(i, 99.3) * 0.4), s);
     const m = new Matrix4().compose(p, q, sc);
     bgTrunkMats.push(m);
     bgCanopyMats.push(m);
@@ -1015,6 +1106,13 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     });
     root.userData.understory = { ferns: st.ferns, aroids: st.aroids, palms: st.palms, logs: st.logs, logSpots: st.logSpots };
     floraDensity = st.density;
+  }
+
+  // 8f. Downstream ledge falls: columnar basalt face round the plunge pool + lip blocks (falls.ts)
+  {
+    const land = makeFallsLandform(gorgeHeightAt);
+    root.add(land.cliff, land.rocks);
+    for (const g of land.colliders) collideParts.push(g);
   }
 
   // 9. Unified BVH collider

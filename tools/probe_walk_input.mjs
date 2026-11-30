@@ -1,8 +1,13 @@
 /** Walk-mode real input path (no ?test: live rAF loop, real key / mouse / wheel events): node tools/probe_walk_input.mjs */
 import puppeteer from 'puppeteer-core';
-const b = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal','--ignore-gpu-blocklist','--window-size=1600,900'], defaultViewport: { width: 1600, height: 900 } });
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+fs.mkdirSync('artifacts/probe/walk', { recursive: true });
+const b = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal','--ignore-gpu-blocklist','--window-size=1600,900'], defaultViewport: { width: 1600, height: 900 } });
+try {
 const p = await b.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-await p.goto('http://localhost:4210/', { waitUntil: 'load', timeout: 120000 });
+await p.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'getGamepads', { value: () => [] }));
+await p.goto(process.env.URL ?? 'http://localhost:4210/', { waitUntil: 'load', timeout: 120000 });
 await p.waitForFunction('window.__lab && window.__lab.ready', { timeout: 120000 });
 await new Promise(r => setTimeout(r, 800));
 await p.screenshot({ path: 'artifacts/probe/walk/ui_orbit.jpg', type: 'jpeg', quality: 85 });
@@ -26,4 +31,31 @@ await new Promise(r => setTimeout(r, 300));
 await p.screenshot({ path: 'artifacts/probe/walk/ui_back_orbit.jpg', type: 'jpeg', quality: 85 });
 const walking = await p.evaluate(() => document.getElementById('lab-ui').classList.contains('walking'));
 console.log(JSON.stringify({ s0: s0.feet, s1: [s1.feet, s1.speed], s2yaw: [s0.yaw, s2.yaw, s2.pitch], s3: s3.feet, fov: [s3.fov, s4.fov], walkingAfterV: walking, errs }));
+assert.ok(Math.hypot(...s1.feet.map((v, i) => v - s0.feet[i])) > 0.2, 'W moves the walker');
+assert.ok(Math.abs(s2.yaw - s0.yaw) > 0.1, 'Mouse drag turns the walker');
+assert.ok(s4.fov < s3.fov, 'Wheel zoom changes the lens');
+assert.equal(walking, false, 'V returns to orbit');
+
+// Exercise the shipped settings form and reload the page to check saved preferences.
+await p.click('#btn-walk');
+await p.click('#btn-walk-set');
+assert.equal(await p.$eval('#walk-set', el => el.classList.contains('open')), true);
+for (const [id, value] of [['ws-sens', '1.35'], ['ws-bob', '0'], ['ws-fov', '42']]) {
+  await p.$eval(`#${id}`, (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, value);
+}
+await p.click('#ws-inv');
+assert.equal((await p.evaluate(() => window.__lab.walkState())).fov, 42, 'Lens setting reaches the live camera');
+await p.screenshot({ path: 'artifacts/probe/walk/ui_settings.jpg', type: 'jpeg', quality: 90 });
+await p.reload({ waitUntil: 'load', timeout: 120000 });
+await p.waitForFunction('window.__lab && window.__lab.ready', { timeout: 120000 });
+const settings = await p.evaluate(() => ({
+  sens: +document.getElementById('ws-sens').value,
+  bob: +document.getElementById('ws-bob').value,
+  invertY: document.getElementById('ws-inv').checked,
+}));
+assert.deepEqual(settings, { sens: 1.35, bob: 0, invertY: true }, 'Walk preferences survive reload');
+assert.deepEqual(errs, [], 'No console or WebGL errors');
+console.log('PASS live keyboard / mouse / wheel / walk toggle / settings persistence', JSON.stringify(settings));
+} finally {
 await b.close();
+}

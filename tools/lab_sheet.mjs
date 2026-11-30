@@ -1,6 +1,6 @@
 /**
  * SERPENT LAB — Milestone 5 Hyper-Realism Diagnostic Contact-Sheet Generator (All 7 Scenarios + Hero UI Snaps)
- * Usage: node tools/lab_sheet.mjs [m5_hyper|m4_aaa|ui_b1|ui_c1|ui_e1|ui_hunt] [out.jpg]
+ * Usage: node tools/lab_sheet.mjs [m5_hyper|m4_aaa|river_flight|falls|ui_b1|ui_c1|ui_e1|ui_hunt] [out.jpg]
  */
 import puppeteer from 'puppeteer-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -28,7 +28,20 @@ const M5_SHOTS = [
 
 const PRESETS = {
   m5_hyper: M5_SHOTS,
+  river_flight: [0.08, 0.22, 1.2, 3.7, 6.1, 8.6, 12.4, 15.7].map((t, i) => ({
+    label: 'River flight · ' + t + ' s',
+    scenario: 'bough_coil', preset: 'G1_flight', play: t, cam: { yaw: [1.2, 2.4, 0.5, -0.7][i % 4], pitch: i % 3 === 0 ? 0.6 : 0.12, dist: 1.95 },
+  })),
   m4_aaa: M5_SHOTS,
+  // downstream ledge falls (falls_field.ts / falls.ts): river -> lip -> sheet -> plunge pool -> lower river
+  falls: [
+    { label: '01 · H1 Falls: tongue + ribbons from the plunge pool', scenario: 'bough_coil', preset: 'H1_falls', play: 0.4 },
+    { label: '02 · I1 Brink: the river drawn over the lip', scenario: 'bough_coil', preset: 'I1_brink', play: 0.4 },
+    { label: '03 · Lower river looking back up to the falls', scenario: 'bough_coil', cam: { target: [-7, -4, 30], yaw: -0.495, pitch: 0.30, dist: 13.5, fov: 55 }, play: 0.4 },
+    { label: '04 · Outflow round the bend (basin from downstream)', scenario: 'bough_coil', cam: { target: [-14, -5, 36], yaw: -0.75, pitch: 0.25, dist: 12, fov: 55 }, play: 0.4 },
+    { label: '05 · Face + lip from the pool shore', scenario: 'bough_coil', cam: { target: [-3.6, -3.2, 29.6], yaw: -1.62, pitch: 0.05, dist: 8.5, fov: 55 }, play: 0.4 },
+    { label: '06 · Gully path seen from the cobble bar', scenario: 'bough_coil', cam: { target: [-12.8, -0.5, 24.5], yaw: -0.21, pitch: -0.315, dist: 6.46, fov: 58 }, play: 0.4 },
+  ],
 };
 
 const browser = await puppeteer.launch({
@@ -103,7 +116,7 @@ const b64 = await sp.evaluate(async ({ panels, cols, rows, pw, ph, header, prese
   ctx.fillStyle = '#e8ede6'; ctx.font = 'bold 16px Menlo, monospace';
   ctx.fillText(`SERPENT LAB  ·  ${preset.toUpperCase()}`, 14, 27);
   ctx.fillStyle = '#8fa396'; ctx.font = '12px Menlo, monospace';
-  ctx.fillText('M5 Hyper-Realism: Cranial Plates, Mirror River, Bokeh DoF & Soft-Body Squish', cv.width - 575, 27);
+  if (preset !== 'river_flight') ctx.fillText('M5 Hyper-Realism: Cranial Plates, Mirror River, Bokeh DoF & Soft-Body Squish', cv.width - 575, 27);
   for (let i = 0; i < panels.length; i++) {
     const p = panels[i];
     const img = new Image(); img.src = p.dataUrl; await img.decode();
@@ -117,7 +130,7 @@ const b64 = await sp.evaluate(async ({ panels, cols, rows, pw, ph, header, prese
     ctx.fillStyle = ok ? '#9cc9a8' : '#ff8877';
     ctx.font = '10px Menlo, monospace';
     const meta = `seg ${p.st.maxSegRatio.toFixed(3)}x · pen ${p.st.maxSelfPen.toFixed(2)}/${p.st.maxBarkPen.toFixed(2)}/${p.st.maxPreyPen.toFixed(2)}`;
-    ctx.fillText(meta, cx + pw - ctx.measureText(meta).width - 12, cy + 21);
+    if (preset !== 'river_flight') ctx.fillText(meta, cx + pw - ctx.measureText(meta).width - 12, cy + 21);
   }
   return cv.toDataURL('image/jpeg', 0.92).split(',')[1];
 }, { panels, cols, rows, pw, ph, header, preset });

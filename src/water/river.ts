@@ -14,36 +14,9 @@ import {
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
 
-/**
- * River centre line. Past the walkable set the channel bends hard away (downstream to -X, upstream to +X), so a view
- * along the river ends on a forested gorge wall rather than running out into open sky at the terrain edge (walk mode
- * found a grey void at both ends). Inside z -29..21 the line is the original meander (presets unchanged).
- */
-const BEND_DN = 21, BEND_UP = -29, K_DN = 0.06, K_UP = 0.09;
-export function riverCenterX(z: number): number {
-  const dn = Math.max(0, z - BEND_DN), up = Math.max(0, BEND_UP - z);
-  return 1.65 * Math.sin(z * 0.085) + 0.65 * Math.cos(z * 0.045) - K_DN * dn * dn + K_UP * up * up;
-}
-export function riverSlopeX(z: number): number {
-  const dn = Math.max(0, z - BEND_DN), up = Math.max(0, BEND_UP - z);
-  return 1.65 * 0.085 * Math.cos(z * 0.085) - 0.65 * 0.045 * Math.sin(z * 0.045) - 2 * K_DN * dn - 2 * K_UP * up;
-}
-/** distance from (x, z) across the channel (perpendicular to the centre line, approximate) */
-export function riverPerpDist(x: number, z: number): number {
-  const sl = riverSlopeX(z);
-  return Math.abs(x - riverCenterX(z)) / Math.sqrt(1 + sl * sl);
-}
-/** the same centre line / slope in GLSL (river flow, canopy cover) */
-export const RIVER_CX_GLSL = /* glsl */ `
-#ifndef SL_RIVER_CX
-#define SL_RIVER_CX
-float sl_riverCX(float z){ float dn = max(0.0, z - ${BEND_DN.toFixed(1)}), up = max(0.0, ${BEND_UP.toFixed(1)} - z);
-  return 1.65 * sin(z * 0.085) + 0.65 * cos(z * 0.045) - ${K_DN} * dn * dn + ${K_UP} * up * up; }
-float sl_riverSlope(float z){ float dn = max(0.0, z - ${BEND_DN.toFixed(1)}), up = max(0.0, ${BEND_UP.toFixed(1)} - z);
-  return 1.65 * 0.085 * cos(z * 0.085) - 0.65 * 0.045 * sin(z * 0.045) - ${2 * K_DN} * dn - ${2 * K_UP} * up; }
-#endif
-`;
-export const RIVER_HALF_WIDTH = 4.9;
+export { riverCenterX, riverSlopeX, riverPerpDist, RIVER_CX_GLSL, RIVER_HALF_WIDTH } from './channel';
+import { RIVER_CX_GLSL } from './channel';
+import { FALLS_GLSL, FALLS_H, fallsLevel } from './falls_field';
 
 export const WATER = {
   uLevel: { value: 0 } as IUniform<number>,
@@ -61,14 +34,20 @@ export const WATER = {
   uWakeTex: { value: null as Texture | null } as IUniform<Texture | null>,
   uWakeBox: { value: new Vector4(0, 0, 44, 0) } as IUniform<Vector4>,
   uSunAmt: { value: 0.85 } as IUniform<number>,
+  /** height of the planar mirror this frame (the upper river, or the plunge pool / lower river when the eye is down there) */
+  uReflLevel: { value: 0 } as IUniform<number>,
 };
 
 export const RIVER_HEIGHT_GLSL = /* glsl */ `
+${RIVER_CX_GLSL}
+${FALLS_GLSL}
 uniform float uLevel, uTime, uFlow;
 uniform sampler2D uWakeTex; uniform vec4 uWakeBox;
+/** still-water level here: the upper river, or FALLS_H lower below the ledge falls */
+float sl_waterLevel(vec2 xz){ return uLevel + sl_fallsLevel(xz); }
 float sl_riverH(vec2 xz){
   float t = uTime * uFlow;
-  float h = uLevel;
+  float h = sl_waterLevel(xz);
   h += sin(xz.y * 1.15 - t * 2.1 + xz.x * 0.4) * 0.012;
   h += cos(xz.x * 1.9 + xz.y * 0.85 - t * 1.7) * 0.009;
   if (uWakeBox.w > 0.5) {
@@ -94,10 +73,9 @@ void main(){
 
 const RIVER_FS = /* glsl */ `
 ${SKY_GLSL}
-${RIVER_CX_GLSL}
 ${RIVER_HEIGHT_GLSL}
 uniform vec3 uCamPos; uniform vec2 uRes; uniform mat4 uProj, uInvProj, uReflVP;
-uniform sampler2D uSceneColor, uSceneDepth, uReflTex; uniform float uSunAmt, uHasRefl;
+uniform sampler2D uSceneColor, uSceneDepth, uReflTex; uniform float uSunAmt, uHasRefl, uReflLevel;
 varying vec3 vW;
 
 /* Silky flow-aligned documentary forest-river wavelets (zero gravelly aliasing noise!) */
@@ -124,11 +102,31 @@ void main(){
   vec3 V = normalize(uCamPos - vW);
   float viewDist = length(uCamPos - vW);
 
+  // ---- ledge falls. One plane displaced to two still-water levels: triangles that straddle the step are skirts
+  // between the levels, not water, so they go. fl = (a downstream of the lip, c across, terrain low, water low)
+  vec4 fl = sl_falls(vW.xz);
+  float wlv = sl_waterLevel(vW.xz);
+  if (abs(vW.y - wlv) > 0.3) discard;
+  float lowerW = step(0.5, fl.w);
+  // the sheet (falls.ts) takes the water over the last 0.6 m before the brink
+  if (fl.w < 0.5 && fl.x > -3.5 && sl_poolSd(fl.xy) < 1.9) discard;
+  // the last ~6 m above the brink (the river shoals onto the sill and speeds up) / the plunge pool below it
+  float brinkK = (1.0 - lowerW) * smoothstep(-7.0, -1.4, fl.x) * (1.0 - smoothstep(5.0, 6.8, abs(fl.y)));
+  float poolK = lowerW * step(-1.5, fl.x) * (1.0 - smoothstep(8.0, 13.0, fl.x)) * (1.0 - smoothstep(6.0, 8.5, abs(fl.y)));
+  // water going over the lip at this c (the sheet), spreading a little as it falls and runs out
+  float runOut = max(0.0, fl.x - 1.2);
+  float lipD = max(0.0, -sl_fallsLipY(fl.y / (1.0 + runOut * 0.10)));
+  float cover = smoothstep(0.0, 0.10, lipD) * (0.45 + 0.55 * smoothstep(0.1, 0.35, lipD));
+
   float cx = sl_riverCX(vW.z);
   float slopeX = sl_riverSlope(vW.z);
   float bankT = clamp(abs(vW.x - cx) / sqrt(1.0 + slopeX * slopeX) / 4.9, 0.0, 1.0);
   float speedK = (1.0 - 0.58 * bankT * bankT) * uFlow;
+  speedK *= 1.0 + 1.7 * brinkK * brinkK;                      // drawn toward the lip
   vec2 fDir = normalize(vec2(slopeX, 1.0)) * speedK;
+  // in the pool the current runs out from the impact, then settles onto the lower channel
+  float jet = poolK * (1.0 - smoothstep(3.5, 9.0, fl.x));
+  fDir = mix(fDir, SL_FALLS_F * (0.9 + 1.4 * cover * exp(-runOut * 0.35)) * uFlow, jet);
 
   // Smooth distance-filtered slope normal + live GPU WaterWake ripple gradient
   float eps = mix(0.075, 0.18, clamp((viewDist - 5.0) / 22.0, 0.0, 1.0));
@@ -137,6 +135,15 @@ void main(){
   float hx = rWave(vW.xz + vec2(eps, 0.0), fDir, uTime, distAtten);
   float hz = rWave(vW.xz + vec2(0.0, eps), fDir, uTime, distAtten);
   vec2 grad = vec2(hx - h0, hz - h0) / eps * (0.044 + 0.024 * speedK) * mix(1.0, 0.42, clamp(viewDist / 26.0, 0.0, 1.0));
+  // the tongue over the sill is glassy (stretched, smoothed); the pool is chopped up by the plunge
+  grad *= mix(1.0, 0.38, brinkK * smoothstep(-4.5, -1.6, fl.x) * smoothstep(0.05, 0.25, -sl_fallsLipY(fl.y)));
+  float boilW = poolK * cover * exp(-runOut * 0.42);
+  if (boilW > 0.002) {
+    vec2 bq = vW.xz * 2.7 + SL_FALLS_F * (-uTime * 1.9);
+    vec2 chop = vec2(sw_n2(bq) - sw_n2(bq + vec2(0.37, 0.0)), sw_n2(bq + vec2(5.1, 1.3)) - sw_n2(bq + vec2(5.1, 1.67))) * 2.4;
+    chop += vec2(sw_n2(vW.xz * 6.3 + uTime * 2.3) - 0.5, sw_n2(vW.xz * 6.1 - uTime * 2.1 + 3.3) - 0.5) * 0.5;
+    grad += chop * boilW;
+  }
 
   float wakeFoam = 0.0;
   if (uWakeBox.w > 0.5) {
@@ -196,8 +203,8 @@ void main(){
   vec3 canopyFallback = mix(vec3(0.012, 0.022, 0.013), skyRefl, (1.0 - smoothstep(0.24, 0.88, bankT)) * 0.85);
   vec3 refl = canopyFallback;
 
-  if (uHasRefl > 0.5 && gl_FrontFacing) {
-    vec4 rp = uReflVP * vec4(vW.x, uLevel, vW.z, 1.0);
+  if (uHasRefl > 0.5 && gl_FrontFacing && abs(wlv - uReflLevel) < 0.5) {
+    vec4 rp = uReflVP * vec4(vW.x, uReflLevel, vW.z, 1.0);
     if (rp.w > 0.01) {
       vec2 baseUv = rp.xy / rp.w * 0.5 + 0.5;
       // Ripple distortion scales cleanly with viewing angle and distance
@@ -246,6 +253,21 @@ void main(){
   float streak = smoothstep(0.80, 0.90, lineN) * smoothstep(0.35, 0.75, sw_n2(vec2(acrossN * 1.3, zf * 1.6) + 3.7));
   streak *= 0.55 + 0.45 * sw_n2(vW.xz * 9.0 - vec2(0.0, uTime * surfV * 9.0));   // bubbly, not a solid line
   totalFoam = clamp(totalFoam + streak * 0.07 * (1.0 - smoothstep(0.55, 0.9, bankT)) * distAtten, 0.0, 0.84);
+  // brink: white only where the water is thin over the lip rocks (the deep tongue stays glassy); foam lines are
+  // drawn together toward the chute as the flow accelerates
+  totalFoam = clamp(totalFoam + brinkK * shoreFoam * 2.2 + brinkK * streak * 0.10, 0.0, 0.9);
+  // plunge pool: a white boil where the sheet punches in, torn foam rafts carried out along the current
+  if (poolK > 0.001) {
+    float churn = sw_fbm(vec2(fl.y * 1.7, (runOut - uTime * 1.15) * 1.5));
+    // boil: broken into churning cells round the impact line (a flat white patch read as plaster)
+    float cells = smoothstep(0.30, 0.72, sw_fbm(vW.xz * 1.9 + SL_FALLS_F * (-uTime * 1.3)) * 0.6 + churn * 0.5);
+    // centred on the impact line ~1.6 m out from the face (the curtain flies out); behind it, dark churn
+    float boil = exp(-(fl.x - 1.6) * (fl.x - 1.6) / 1.3) * cover * mix(0.35, 1.0, cells);
+    float raft = exp(-runOut / 4.2) * smoothstep(0.52, 0.80, sw_fbm(vec2(fl.y * 0.85 + sin(runOut * 0.55) * 0.6, runOut * 0.62 - uTime * 0.48)));
+    raft *= (0.35 + 0.65 * smoothstep(0.0, 0.2, cover + 0.08)) * (0.55 + 0.45 * lace);
+    float pf = clamp(boil * 0.82 + raft * 0.42, 0.0, 0.85) * poolK;
+    totalFoam = max(totalFoam, pf);
+  }
   col = mix(col, foamCol, totalFoam);
 
   // floating debris: leaves and the odd twig drifting with the current (cells advected along the flow; a leaf lies flat,
@@ -273,6 +295,12 @@ void main(){
 }
 `;
 
+/** still-water level at (x, z): the upper river, or FALLS_H lower below the falls */
+export function waterLevelAt(x: number, z: number): number {
+  return WATER.uLevel.value + (z < 17 ? 0 : fallsLevel(x, z));
+}
+export { FALLS_H };
+
 export class River {
   readonly mesh: Mesh;
   readonly mat: ShaderMaterial;
@@ -290,11 +318,24 @@ export class River {
     });
     this.mesh = new Mesh(geo, this.mat);
     this.mesh.frustumCulled = false;
+    // the lower river beyond the square (falls basin outflow, west / downstream): extra planes on the same material
+    const step = size / segs;
+    const ext = (x0: number, z0: number, w: number, d: number) => {
+      const g = new PlaneGeometry(w, d, Math.round(w / step), Math.round(d / step));
+      g.rotateX(-Math.PI / 2);
+      g.translate(x0 + w / 2, 0, z0 + d / 2);
+      const m = new Mesh(g, this.mat);
+      m.frustumCulled = false;
+      this.mesh.add(m);
+    };
+    const h = size / 2;
+    ext(-h - 32, h, 32 + h + 4, 32);        // downstream of the square, x -74 -> 4
+    ext(-h - 32, 8, 32, h - 8);              // west of it
   }
 
   heightAt(x: number, z: number, time: number, flow = 1.0): number {
     const t = time * flow;
-    return WATER.uLevel.value
+    return waterLevelAt(x, z)
       + Math.sin(z * 1.15 - t * 2.1 + x * 0.4) * 0.012
       + Math.cos(x * 1.9 + z * 0.85 - t * 1.7) * 0.009;
   }

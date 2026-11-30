@@ -39,6 +39,19 @@ function lerpTab(tab: number[][], s: number, col: number): number {
   for (let i = 1; i < tab.length; i++) {
     if (s <= tab[i][0]) {
       const f = (s - tab[i - 1][0]) / (tab[i][0] - tab[i - 1][0]);
+      // The face needs continuous slopes through the cheek, rather than a flat tangent at every profile knot.
+      // Monotone Hermite slopes keep the nose and throat from overshooting their anatomical dimensions.
+      if (s < 0.4) {
+        const slope = (k: number) => {
+          if (k === 0 || k === tab.length - 1) return 0;
+          const a = (tab[k][col] - tab[k - 1][col]) / (tab[k][0] - tab[k - 1][0]);
+          const b = (tab[k + 1][col] - tab[k][col]) / (tab[k + 1][0] - tab[k][0]);
+          return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+        };
+        const h = tab[i][0] - tab[i - 1][0], f2 = f * f, f3 = f2 * f;
+        return (2 * f3 - 3 * f2 + 1) * tab[i - 1][col] + (f3 - 2 * f2 + f) * h * slope(i - 1)
+          + (-2 * f3 + 3 * f2) * tab[i][col] + (f3 - f2) * h * (tab[i][0] >= 0.4 ? 0 : slope(i));
+      }
       const g = f * f * (3 - 2 * f);
       return tab[i - 1][col] + (tab[i][col] - tab[i - 1][col]) * g;
     }
@@ -51,31 +64,35 @@ const wrap01 = (x: number) => x - Math.floor(x);
 const MASS = 45, INERTIA = 5.4, G = 9.81;   // I ~ m L^2 / 12 for a 1.2 m trunk
 const HEAD_LEN = 0.27;
 /** dorsal line (mid trunk) above the ground when standing */
-const STAND_H = 0.575;
+const STAND_H = 0.615;
 /** Cross-sections along the dorsal line from the nose: [s, half-width, height above spine, depth below spine, keel] */
 const PROF: number[][] = [
   // 29 Nov proportion pass vs board_phenacodus_v0: deeper horse-like face, slimmer throat / neck, deeper chest and
   // barrel, haunch carried down toward the stifle (the thigh inside the body outline), milder waist tuck
-  [0.000, 0.020, 0.008, 0.030, 0],
-  [0.025, 0.036, 0.014, 0.056, 0],
-  [0.070, 0.042, 0.020, 0.072, 0],
-  [0.125, 0.050, 0.026, 0.088, 0],   // in front of the eyes
-  [0.165, 0.060, 0.032, 0.100, 0],   // eyes
-  [0.215, 0.066, 0.034, 0.122, 0.1], // jaw angle / deep cheeks
-  [0.260, 0.058, 0.034, 0.100, 0.1], // occiput
-  [0.320, 0.052, 0.036, 0.086, 0],   // throat latch (slim)
+  // walk-scale head pass (29 Nov p.m.): the tube was open at the nose (a flat cut disc read as a pig snout): the muzzle
+  // now closes in a dome, nostrils slightly flared, pinched behind them, the face deepening to the cheek, eyes high
+  // and set back toward the jaw angle (board: long horse-like face)
+  [0.000, 0.004, 0.003, 0.010, 0],
+  [0.012, 0.024, 0.011, 0.038, 0],
+  [0.030, 0.037, 0.016, 0.058, 0],   // nostrils / upper lip
+  [0.070, 0.037, 0.019, 0.068, 0],   // muzzle, pinched behind the nostrils
+  [0.125, 0.046, 0.025, 0.086, 0],   // face
+  [0.180, 0.058, 0.033, 0.100, 0],   // eyes (high, back toward the cheek)
+  [0.215, 0.063, 0.034, 0.106, 0],   // rounded mandibular angle
+  [0.260, 0.058, 0.034, 0.100, 0],   // cheek blends into the throat, without a hanging point
+  [0.320, 0.052, 0.036, 0.090, 0],   // throat latch (slim)
   [0.400, 0.058, 0.040, 0.094, 0.1],
   [0.480, 0.082, 0.042, 0.150, 0.3], // neck base, chest begins (slim neck, no bib bulge)
-  [0.580, 0.118, 0.046, 0.250, 0.5], // withers / deep keeled chest (floor at the elbow)
-  [0.760, 0.136, 0.052, 0.240, 0.25],// barrel
-  [0.900, 0.124, 0.056, 0.196, 0],
-  [0.980, 0.120, 0.058, 0.188, 0],   // loins (mild tuck)
+  [0.580, 0.108, 0.046, 0.230, 0.45], // lighter forequarters; elbow remains below the brisket
+  [0.760, 0.126, 0.052, 0.210, 0.20], // oval ribcage, with more visible free limb
+  [0.900, 0.114, 0.056, 0.174, 0],
+  [0.980, 0.110, 0.058, 0.174, 0],    // loins (mild tuck)
   // measured on the live rig: stifle at s ~1.02-1.09, hip joint at s ~1.15-1.23 (0.14 m under the dorsal line).
   // The haunch / buttock must hold the whole femur, with the ischium carrying the rear outline behind the hip
   // (the old taper put the hip in the tail base: the thigh poked out behind the rump as a lobe)
-  [1.080, 0.140, 0.066, 0.252, 0],   // flank fold over the stifle
-  [1.150, 0.138, 0.064, 0.262, 0],   // haunch: thigh
-  [1.220, 0.128, 0.060, 0.250, 0],   // hip joint / buttock
+  [1.080, 0.132, 0.066, 0.238, 0],   // flank fold over the stifle
+  [1.150, 0.132, 0.064, 0.250, 0],   // haunch: thigh
+  [1.220, 0.122, 0.060, 0.238, 0],   // hip joint / buttock
   [1.280, 0.100, 0.054, 0.188, 0],   // point of the buttock (ischium)
   [1.330, 0.070, 0.046, 0.118, 0],   // rump rounds into the tail (no cut-off rear face)
   [1.380, 0.046, 0.036, 0.062, 0],
@@ -86,6 +103,43 @@ const PROF: number[][] = [
 ];
 const BODY_S = 1.78;
 const S_OCC = 0.26;
+/** eye position along the dorsal line (from the nose) */
+const EYE_S = 0.192;
+const EYE_THETA = 0.82;
+// Four-millimetre rings on the face retain the nostril/lid relief; the trunk keeps its existing 14 mm spacing.
+const RING_S = Array.from({ length: 86 }, (_, i) => i * 0.004).concat(
+  Array.from({ length: Math.ceil((BODY_S - 0.34) / 0.014) }, (_, i) =>
+    0.34 + (i + 1) * (BODY_S - 0.34) / Math.ceil((BODY_S - 0.34) / 0.014)),
+);
+// A continuous window avoids frame jumps as a ring's neighbourhood passes a profile knot. A broader window at
+// the throat keeps the deep mandibular section from folding on the inside of the drinking/alert neck bend.
+const FRAME_WEIGHTS = RING_S.map((s) => {
+  const base = Math.max(0.014, Math.min(0.196, lerpTab(PROF, s, 3) * 0.9));
+  const throat = smoothstep(0.10, 0.18, s) * (1 - smoothstep(0.35, 0.48, s));
+  const hw = base + (0.22 - base) * throat;
+  const weights: [number, number][] = [];
+  for (let q = 0; q < RING_S.length; q++) {
+    const d = Math.abs(RING_S[q] - s) / hw;
+    if (d >= 1) continue;
+    const ds = RING_S[Math.min(RING_S.length - 1, q + 1)] - RING_S[Math.max(0, q - 1)];
+    const soft = (1 - d * d) ** 2;
+    weights.push([q, ds * (soft + (1 - soft) * smoothstep(0.35, 0.48, s))]);
+  }
+  return weights;
+});
+const _eyeM = new Matrix4();
+
+/** Head relief in (distance from nose, angle from dorsal centre). Both sides share these landmarks. */
+function faceRelief(s: number, theta: number): number {
+  if (s > 0.24) return 0;
+  const nx = (s - 0.036) / 0.013;
+  const nostril = Math.hypot(nx, (theta - 1.28) / 0.25 + 0.3 * nx) + 0.12 * nx;
+  const socket = Math.hypot((s - EYE_S) / 0.017, (theta - EYE_THETA) / 0.15);
+  const lipTheta = 1.98 + 0.12 * smoothstep(0.035, 0.14, s);
+  const lip = Math.exp(-(((theta - lipTheta) / 0.065) ** 2)) * smoothstep(0.005, 0.02, s) * (1 - smoothstep(0.12, 0.155, s));
+  return -0.006 * Math.exp(-2 * nostril * nostril) + 0.001 * Math.exp(-(((nostril - 1.05) / 0.24) ** 2))
+    - 0.004 * Math.exp(-2 * socket * socket) + 0.0024 * Math.exp(-(((socket - 1.1) / 0.3) ** 2)) - 0.0018 * lip;
+}
 
 interface LegDef {
   front: boolean; side: 1 | -1;
@@ -100,10 +154,10 @@ interface LegDef {
 }
 // Straight, parasagittal digitigrade limbs (Phenacodus: keeled distal metapodials keep the swing in the sagittal plane).
 const LEGS: LegDef[] = [
-  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.064, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.062, 0.033, 0.018, 0.013, 0.014] },
-  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.064, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.155, l2: 0.185, meta: 0.095, past: 0.055, r: [0.030, 0.062, 0.033, 0.018, 0.013, 0.014] },
-  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.066, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.072, 0.041, 0.020, 0.014, 0.014] },
-  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.066, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.17, l2: 0.245, meta: 0.115, past: 0.055, r: [0.036, 0.072, 0.041, 0.020, 0.014, 0.014] },
+  { front: true, side: 1, ax: 0.30, ay: -0.14, az: 0.061, tx: 0.27, ty: -0.08, tz: 0.020, l1: 0.165, l2: 0.210, meta: 0.105, past: 0.055, r: [0.028, 0.056, 0.031, 0.017, 0.013, 0.014] },
+  { front: true, side: -1, ax: 0.30, ay: -0.14, az: -0.061, tx: 0.27, ty: -0.08, tz: -0.020, l1: 0.165, l2: 0.210, meta: 0.105, past: 0.055, r: [0.028, 0.056, 0.031, 0.017, 0.013, 0.014] },
+  { front: false, side: 1, ax: -0.36, ay: -0.10, az: 0.064, tx: -0.33, ty: -0.06, tz: 0.020, l1: 0.180, l2: 0.265, meta: 0.125, past: 0.055, r: [0.034, 0.068, 0.039, 0.019, 0.014, 0.014] },
+  { front: false, side: -1, ax: -0.36, ay: -0.10, az: -0.064, tx: -0.33, ty: -0.06, tz: -0.020, l1: 0.180, l2: 0.265, meta: 0.125, past: 0.055, r: [0.034, 0.068, 0.039, 0.019, 0.014, 0.014] },
 ];
 /** standing weight share per leg (front 54.5 % so the mean pitch torque about the root is zero) */
 const SHARE = [0.2725, 0.2725, 0.2275, 0.2275];
@@ -146,12 +200,24 @@ export const PHEN_UNIFORMS = {
  * the flanks, cream throat & belly, dark lower legs and muzzle, pale eye-ring.
  */
 const COAT_GLSL = /* glsl */ `
+// Shared masks keep the moist recesses and lid margins free of fur. Coordinates match faceRelief().
+vec3 ph_face(float s, float c, float per) {
+  float theta = abs(c) / max(per, 1e-3) * 6.2831853;
+  float nx = (s - 0.036) / 0.013;
+  float nr = length(vec2(nx, (theta - 1.28) / 0.25 + 0.3 * nx)) + 0.12 * nx;
+  float er = length(vec2((s - ${EYE_S.toFixed(3)}) / 0.017, (theta - ${EYE_THETA.toFixed(2)}) / 0.15));
+  float lipTheta = 1.98 + 0.12 * smoothstep(0.035, 0.14, s);
+  float lip = (1.0 - smoothstep(0.025, 0.075, abs(theta - lipTheta)))
+    * smoothstep(0.005, 0.02, s) * (1.0 - smoothstep(0.12, 0.155, s));
+  return vec3(1.0 - smoothstep(0.55, 1.1, nr), lip, 1.0 - smoothstep(0.7, 1.3, er));
+}
 vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float wrap) {
   float aD = clamp(abs(c) / max(per * 0.5, 1e-3), 0.0, 1.0);      // 0 dorsal .. 1 belly
   // sampled vs board_phenacodus_v0 (P1b / P5a flank ~ sRGB 86,66,46): a less yellow umber than the first pass
-  vec3 back = vec3(0.220, 0.143, 0.094);
-  vec3 stripe = vec3(0.148, 0.093, 0.062);
-  vec3 flank = vec3(0.318, 0.208, 0.136);
+  // (29 Nov p.m.) a touch redder / warmer, as the board's rufous flank (was flat tan at walk distance)
+  vec3 back = vec3(0.232, 0.140, 0.082);
+  vec3 stripe = vec3(0.152, 0.088, 0.054);
+  vec3 flank = vec3(0.338, 0.206, 0.116);
   vec3 cream = vec3(0.620, 0.520, 0.400);
   float n = sw_fbm(vec2(s * 7.0, c * 7.0));
   vec3 col = mix(back, flank, smoothstep(0.12, 0.55, aD + (n - 0.5) * 0.15));
@@ -160,17 +226,17 @@ vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float
   // small spots in longitudinal rows (row = band around the body), each row a little offset, some merged into dashes
   // board: faint pale dashes in broken longitudinal rows (chevrotain-like), low contrast, longer than wide,
   // densest on the mid flank and haunch, fading out toward the back line and the belly
-  vec2 q = vec2(s * 17.0, c * 21.0);
+  vec2 q = vec2(s * 21.0, c * 30.0 + 0.38 * sin(s * 13.0) + n * 0.75);
   float row = floor(q.y);
   q.x += sw_h21(vec2(row, 2.3)) * 3.0;
   vec2 id = floor(q); vec2 f = fract(q) - 0.5;
   float r = sw_h21(id);
   vec2 o = vec2(sw_h21(id + 3.1) - 0.5, (sw_h21(id + 7.7) - 0.5) * 0.35);
   vec2 fd = (f - o * 0.45) * vec2(r > 0.75 ? 0.55 : 0.95, 2.1);      // dashes along the body
-  float spot = smoothstep(0.30, 0.12, length(fd)) * step(0.52, r);
+  float spot = (1.0 - smoothstep(0.16, 0.42, length(fd))) * step(0.37, r);
   float trunk = smoothstep(0.54, 0.66, s) * (1.0 - smoothstep(1.2, 1.3, s)) * smoothstep(0.16, 0.3, aD) * (1.0 - smoothstep(0.56, 0.7, aD));
   float fadeN = 0.55 + 0.45 * sw_fbm(vec2(s * 4.0 + 7.0, c * 4.0));      // some rows broken / faded out
-  col = mix(col, mix(flank, cream, 0.6), spot * trunk * fadeN * 0.8);
+  col = mix(col, mix(flank, cream, 0.6), spot * trunk * fadeN * 0.95);
   // coat variation (board: not one flat tan): broad patches of shade, a darker saddle and neck crest,
   // warmer haunch, per-hair-tract streaks along the body
   float pn = sw_fbm(vec2(s * 2.3 + 11.0, c * 2.6 - 3.0));
@@ -186,7 +252,7 @@ vec3 ph_coat(float s, float c, float per, float part, float legU, vec3 wp, float
   col = mix(col, mix(flank, cream, 0.8), belly * neckK * (part < 0.25 ? 1.0 : 0.0));
   col = mix(col, cream * 0.85, 0.7 * smoothstep(0.6, 0.85, aD) * smoothstep(0.12, 0.2, s) * (1.0 - smoothstep(0.3, 0.4, s)));
   col = mix(col, vec3(0.070, 0.050, 0.035), (1.0 - smoothstep(0.03, 0.09, s)) * (1.0 - belly));
-  float eyeR = length(vec2((s - 0.165) / 0.022, (abs(c) - 0.066) / 0.020));
+  float eyeR = length(vec2((s - ${EYE_S.toFixed(3)}) / 0.023, (abs(c) / max(per, 1e-3) * 6.2831853 - ${EYE_THETA.toFixed(2)}) / 0.21));
   col = mix(col, cream * 0.8, 0.35 * smoothstep(1.4, 1.0, eyeR) * smoothstep(0.55, 0.9, eyeR) * step(part, 0.25));
   // tail darkens toward the tip; legs dark below the knee / carpus
   col = mix(col, stripe, smoothstep(1.35, 1.75, s) * step(part, 0.25));
@@ -220,17 +286,27 @@ function phenSkinMaterial(): MeshStandardMaterial {
         float sw_gobo = 1.0;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         float part = vVCol.b;
+        // the nose flag interpolates 0.7 -> 0 across the first ring gap and passed through the leg range (a pale
+        // band round the muzzle): on the body the rhinarium is decided by s instead
+        bool bodyV = vCoat.w <= 0.0 && vCoat.z > 0.0;
+        float nose = bodyV ? 1.0 - smoothstep(0.010, 0.022, vCoat.x) : 0.0;
+        if (bodyV && part < 0.75) part = 0.0;
         vec3 col = ph_coat(vCoat.x, vCoat.y, vCoat.z, part, vCoat.w, vWPos, vWrap);
         float ao = mix(0.35, 1.0, vVCol.r);
         if (part > 0.75) { col = vec3(0.028, 0.022, 0.018); roughnessFactor = 0.35; }      // hooves
-        else if (part > 0.6) { col = vec3(0.02, 0.016, 0.014); roughnessFactor = 0.15; }  // nose / lips (wet)
         else roughnessFactor = 0.9;
+        col = mix(col, vec3(0.02, 0.016, 0.014), nose);                                  // nose / lips (moist)
+        roughnessFactor = mix(roughnessFactor, 0.32, nose);
+        vec3 face = bodyV ? ph_face(vCoat.x, vCoat.y, vCoat.z) : vec3(0.0);
+        float bare = max(face.x, max(face.y, face.z));
+        col = mix(col, vec3(0.016, 0.010, 0.007), bare);
+        roughnessFactor = mix(roughnessFactor, 0.38, bare);
         diffuseColor.rgb = col * ao * 0.78;    // skin under the coat reads as the dark undercoat
         sw_gobo = sw_canopyGobo(vWPos, uSunDir, uTime);`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         reflectedLight.directDiffuse *= sw_gobo; reflectedLight.directSpecular *= sw_gobo;`);
   };
-  m.customProgramCacheKey = () => 'sl-phen-skin-v2';
+  m.customProgramCacheKey = () => 'sl-phen-skin-v4';
   return m;
 }
 
@@ -251,7 +327,7 @@ function phenFurMaterial(): MeshStandardMaterial {
         // lie along the body (combed backward / downward), gravity droop and motion lag grow toward the tip
         transformed += normal * aFur * h;
         transformed.y -= aFur * 0.35 * h * h;
-        transformed -= uFurVel * 0.012 * h * h * (aFur / 0.012);`)
+        transformed -= uFurVel * inversesqrt(1.0 + dot(uFurVel, uFurVel)) * aFur * 0.6 * h * h;`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
         vCoat = aCoat; vVCol = color; vWrap = aWrap; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`)
       // instanceMatrix is identity for every shell; skip it (avoids per-instance attribute cost)
@@ -281,6 +357,8 @@ function phenFurMaterial(): MeshStandardMaterial {
         // undercoat: dense near the root
         cover = max(cover, smoothstep(0.35, 0.0, vH) * 0.9);
         if (part > 0.6 || vFur < 1e-4) cover = 0.0;
+        vec3 face = vCoat.w <= 0.0 ? ph_face(vCoat.x, vCoat.y, vCoat.z) : vec3(0.0);
+        cover *= 1.0 - smoothstep(0.02, 0.35, max(face.x, max(face.y, face.z)));
         diffuseColor.a = cover;
         if (cover < 0.02) discard;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
@@ -300,7 +378,7 @@ function phenFurMaterial(): MeshStandardMaterial {
           float back = pow(max(0.0, dot(-V, uSunDir)), 3.0) * uSunAmt * sw_gobo;
           reflectedLight.directDiffuse += diffuseColor.rgb * back * tip * 1.6; }`);
   };
-  m.customProgramCacheKey = () => 'sl-phen-fur-v2';
+  m.customProgramCacheKey = () => 'sl-phen-fur-v4';
   return m;
 }
 
@@ -392,7 +470,8 @@ export class Phenacodus {
     this.fur.frustumCulled = false;
     this.fur.castShadow = false;
     this.fur.receiveShadow = true;
-    const eg = new SphereGeometry(0.0125, 16, 12);
+    const eg = new SphereGeometry(1, 24, 16);
+    eg.scale(0.007, 0.006, 0.010);   // shallow cornea inside the sculpted socket
     for (let i = 0; i < 2; i++) {
       const e = new Mesh(eg, eyeMaterial());
       e.castShadow = false;
@@ -435,6 +514,11 @@ export class Phenacodus {
   private girdleGround(front: boolean) {
     const x = front ? 0.30 : -0.36;
     return this.world.groundY(this.root.x + this.F.x * x, this.root.z + this.F.z * x);
+  }
+  slopeAhead() {
+    const current = this.girdleGround(true);
+    const ahead = this.world.groundY(this.root.x + this.F.x * 1.3, this.root.z + this.F.z * 1.3);
+    return ahead - current;
   }
   private slopePitch() { return Math.atan2(this.girdleGround(true) - this.girdleGround(false), 0.66); }
 
@@ -607,7 +691,7 @@ export class Phenacodus {
     if (planted === 0 && !moving) { this.vy = 0; }
     // hard limits: belly never in the ground, hooves always within reach
     const g = 0.5 * (this.girdleGround(true) + this.girdleGround(false));
-    const lo = g + 0.40, hi = g + STAND_H + 0.09;
+    const lo = this.rideTarget() - 0.10, hi = g + STAND_H + 0.09;
     if (this.rootY < lo) { this.rootY = lo; this.vy = Math.max(0, this.vy); }
     if (this.rootY > hi) { this.rootY = hi; this.vy = Math.min(0, this.vy); }
     this.pitch = Math.max(-0.6, Math.min(0.6, this.pitch));
@@ -734,6 +818,8 @@ export class Phenacodus {
 
   // --------------------------------------------------------------------------- legs (IK)
   private solveLegs(_dt: number) {
+    const torsoUp = this.toWorld(0, 1, 0, new Vector3()).sub(this.toWorld(0, 0, 0, _v)).normalize();
+    const torsoRoot = new Vector3(this.root.x, this.rootY, this.root.z);
     for (let i = 0; i < 4; i++) {
       const d = LEGS[i], leg = this.legs[i];
       // the pelvis rides forward / back with lumbar flexion (gallop gather / extension)
@@ -743,38 +829,52 @@ export class Phenacodus {
       if (!leg.planted) { _a.subVectors(leg.foot, leg.joint); const lim = (d.l1 + d.l2 + d.meta + d.past) * 0.985; if (_a.length() > lim) leg.foot.copy(leg.joint).addScaledVector(_a.normalize(), lim); }
       this.toWorld(d.tx + fx, d.ty, d.tz, leg.top);
       const reachMax = d.l1 + d.l2 + d.meta + d.past;
-      const rr = leg.foot.distanceTo(leg.joint) / reachMax;
-      if (rr > this.stats.reach) { this.stats.reach = rr; this.stats.reachAt = `t${this.time.toFixed(2)} leg${i} ${leg.planted ? 'P' : 'S'} ${this.gait} v${this.speed.toFixed(1)} y${(this.rootY - this.girdleGround(true)).toFixed(2)}`; }
       // swing fold 0..1 (distal limb tucks mid-swing)
       const u = leg.planted ? 0 : Math.min(1, Math.max(0, leg.swingT) / leg.swingDur);
       const fold = leg.planted ? 0 : Math.sin(Math.PI * Math.min(1, u * 1.1)) ** 0.7;
       const loadN = Math.min(1.6, leg.load / (SHARE[i] * MASS * G));
       // pastern: ~50 deg off the ground standing, sinks (fetlock dorsiflexes) under load; hoof flips back in swing
       const elev = 0.88 - 0.22 * Math.min(1, loadN * 0.6) + 1.1 * fold;
-      leg.fetlock.copy(leg.foot).addScaledVector(this.F, -d.past * Math.cos(elev)).addScaledVector(UP, d.past * Math.sin(elev));
-      // metapodial: in stance the column pivots over the hoof toward the joint (inverted pendulum); front cannon
-      // ~vertical, hind cannon leans forward-down from the hock. Swing: carpus folds (cannon back-up), hock flexes.
-      _a.subVectors(leg.joint, leg.fetlock).normalize();
-      if (d.front) {
-        const tilt = 0.06 - 1.25 * fold;   // + = top of the cannon ahead of the fetlock
-        _b.copy(UP).multiplyScalar(Math.cos(tilt)).addScaledVector(this.F, Math.sin(tilt));
-        _b.lerp(_a, 0.45 * (1 - fold)).normalize();
-      } else {
-        const tilt = -0.30 - 0.55 * fold;  // hock behind the fetlock
-        _b.copy(UP).multiplyScalar(Math.cos(tilt)).addScaledVector(this.F, Math.sin(tilt));
-        _b.lerp(_a, 0.35 * (1 - fold)).normalize();
-      }
-      leg.carpal.copy(leg.fetlock).addScaledVector(_b, d.meta);
-      // if the upper pair cannot reach that carpus / hock, bend at it instead (keeps the hoof where it is planted)
-      if (leg.carpal.distanceTo(leg.joint) > d.l1 + d.l2 - 2e-3) {
-        _c.copy(this.F).multiplyScalar(d.front ? 1 : -1);
-        _d.copy(leg.fetlock);
-        solveTwoBone(leg.joint, _d, d.l1 + d.l2 - 3e-3, d.meta, _c, leg.carpal);
-        if (_d.distanceTo(leg.fetlock) > 1e-4) {
-          // even straight the limb is short: the fetlock follows (pastern stretches visually by < 1 cm, counted in stats)
-          leg.fetlock.copy(_d);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        leg.fetlock.copy(leg.foot).addScaledVector(this.F, -d.past * Math.cos(elev)).addScaledVector(UP, d.past * Math.sin(elev));
+        // metapodial: in stance the column pivots over the hoof toward the joint (inverted pendulum); front cannon
+        // ~vertical, hind cannon leans forward-down from the hock. Swing: carpus folds (cannon back-up), hock flexes.
+        _a.subVectors(leg.joint, leg.fetlock).normalize();
+        if (d.front) {
+          const tilt = 0.06 - 1.25 * fold;   // + = top of the cannon ahead of the fetlock
+          _b.copy(UP).multiplyScalar(Math.cos(tilt)).addScaledVector(this.F, Math.sin(tilt));
+          _b.lerp(_a, 0.45 * (1 - fold)).normalize();
+        } else {
+          const tilt = -0.30 - 0.55 * fold;  // hock behind the fetlock
+          _b.copy(UP).multiplyScalar(Math.cos(tilt)).addScaledVector(this.F, Math.sin(tilt));
+          _b.lerp(_a, 0.35 * (1 - fold)).normalize();
         }
+        leg.carpal.copy(leg.fetlock).addScaledVector(_b, d.meta);
+        // if the upper pair cannot reach that carpus / hock, bend at it instead (keeps the hoof where it is planted)
+        if (leg.carpal.distanceTo(leg.joint) > d.l1 + d.l2 - 2e-3) {
+          _c.copy(this.F).multiplyScalar(d.front ? 1 : -1);
+          _d.copy(leg.fetlock);
+          solveTwoBone(leg.joint, _d, d.l1 + d.l2 - 3e-3, d.meta, _c, leg.carpal);
+          if (_d.distanceTo(leg.fetlock) > 1e-4) {
+            // even straight the limb is short: the fetlock follows (pastern stretches visually by < 1 cm, counted in stats)
+            leg.fetlock.copy(_d);
+          }
+        }
+        // A tucked wrist/hock must remain below the brisket/abdomen. On the rising bank the old swing arc lifted
+        // the distal limb into the torso, where it emerged as a small disconnected patch on the shoulder.
+        // Lower only the airborne hoof, retaining terrain clearance and the limb's reach, then resolve the chain.
+        const x = _a.subVectors(leg.carpal, torsoRoot).dot(this.F);
+        const high = _a.subVectors(leg.carpal, leg.joint).dot(torsoUp) + (d.front ? 0.14 : 0.18);
+        if (leg.planted || x < -0.48 || x > 0.42 || high <= 0 || attempt === 2) break;
+        const horizontal = Math.hypot(leg.foot.x - leg.joint.x, leg.foot.z - leg.joint.z);
+        const reachFloor = leg.joint.y - Math.sqrt(Math.max(0, (reachMax * 0.985) ** 2 - horizontal ** 2));
+        const floor = Math.max(this.world.surfaceY(leg.foot.x, leg.foot.z) + 0.018, reachFloor);
+        const drop = Math.min(high / Math.max(0.5, torsoUp.y), Math.max(0, leg.foot.y - floor));
+        if (drop < 1e-5) break;
+        leg.foot.y -= drop;
       }
+      const rr = leg.foot.distanceTo(leg.joint) / reachMax;
+      if (rr > this.stats.reach) { this.stats.reach = rr; this.stats.reachAt = `t${this.time.toFixed(2)} leg${i} ${leg.planted ? 'P' : 'S'} ${this.gait} v${this.speed.toFixed(1)} y${(this.rootY - this.girdleGround(true)).toFixed(2)}`; }
       // elbow points back, stifle forward, both a touch outward
       const pole = _c.copy(this.F).multiplyScalar(d.front ? -1 : 1).addScaledVector(this.L, d.side * 0.12);
       _d.copy(leg.carpal);
@@ -864,9 +964,16 @@ export class Phenacodus {
 
   // --------------------------------------------------------------------------- skin
   private dense: Vector3[] = [];
-  private static readonly RING = 40;
-  private static readonly DS = 0.014;
-  private nRings = Math.round(BODY_S / Phenacodus.DS) + 1;
+  private static readonly RING = 56;
+  private readonly ringS = RING_S;
+  private readonly nRings = RING_S.length;
+  private readonly headRelief = new Float32Array(RING_S.length * (Phenacodus.RING + 1));
+
+  private ringAt(s: number): number {
+    let r = 0;
+    while (r < this.nRings - 1 && this.ringS[r] < s) r++;
+    return r > 0 && s - this.ringS[r - 1] < this.ringS[r] - s ? r - 1 : r;
+  }
 
   /** Catmull-Rom through the control points, resampled by arc length to the anatomical profile length. */
   private sampleSpine(out: Vector3[], outF: Vector3[]) {
@@ -896,7 +1003,7 @@ export class Phenacodus {
     // map profile s (0..BODY_S) onto the live curve proportionally (the rig keeps segment lengths ~constant)
     let j = 0;
     for (let r = 0; r < this.nRings; r++) {
-      const sa = (r / (this.nRings - 1)) * total;
+      const sa = this.ringS[r] / BODY_S * total;
       while (j < c - 2 && arcs[j + 1] < sa) j++;
       const f = (sa - arcs[j]) / Math.max(1e-6, arcs[j + 1] - arcs[j]);
       out[r].lerpVectors(dense[j], dense[j + 1], Math.max(0, Math.min(1, f)));
@@ -904,9 +1011,9 @@ export class Phenacodus {
     }
   }
 
-  private readonly rp: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
-  private readonly rf: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
-  private readonly rfS: Vector3[] = Array.from({ length: Math.round(BODY_S / Phenacodus.DS) + 1 }, () => new Vector3());
+  private readonly rp: Vector3[] = RING_S.map(() => new Vector3());
+  private readonly rf: Vector3[] = RING_S.map(() => new Vector3());
+  private readonly rfS: Vector3[] = RING_S.map(() => new Vector3());
 
   private buildTopology() {
     const pos: number[] = [], col: number[] = [], coat: number[] = [], fur: number[] = [], idx: number[] = [];
@@ -923,10 +1030,11 @@ export class Phenacodus {
     const R = Phenacodus.RING;
     // body: per vertex coat coords (s, c arc from dorsal midline signed, perimeter, legU) + fur length
     for (let r = 0; r < this.nRings; r++) {
-      const s = (r / (this.nRings - 1)) * BODY_S;
+      const s = this.ringS[r];
       const per = this.perimeter(s);
       for (let j = 0; j <= R; j++) {
         const a = j / R;
+        this.headRelief[r * (R + 1) + j] = faceRelief(s, Math.acos(Math.cos(a * Math.PI * 2)));
         pos.push(0, 0, 0);
         const ao = 0.6 + 0.4 * Math.cos(a * Math.PI * 2) * 0.5 + 0.2;
         const nose = s < 0.016 ? 0.7 : 0;   // rhinarium only (a 3-ring black disc read as a pig snout)
@@ -965,6 +1073,10 @@ export class Phenacodus {
         strip(4, 8);
       }
     }
+    // Close the tiny leading ring: a rounded silhouette alone still leaves a visible hole from the front.
+    const noseTip = vc;
+    pos.push(0, 0, 0); col.push(1, 0, 0.7, 1); coat.push(0, 0, this.perimeter(0), 0); fur.push(0);
+    for (let j = 0; j < R; j++) idx.push(noseTip, j, j + 1);
     this.posAttr = new BufferAttribute(new Float32Array(pos), 3);
     this.geo.setAttribute('position', this.posAttr);
     this.geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 4));
@@ -1044,8 +1156,8 @@ export class Phenacodus {
     return lam;
   }
   private wrapW = 0;
-  private readonly wrapLam = new Float32Array((Math.round(BODY_S / Phenacodus.DS) + 1) * (Phenacodus.RING + 1));
-  private readonly wrapTmp = new Float32Array((Math.round(BODY_S / Phenacodus.DS) + 1) * (Phenacodus.RING + 1));
+  private readonly wrapLam = new Float32Array(RING_S.length * (Phenacodus.RING + 1));
+  private readonly wrapTmp = new Float32Array(RING_S.length * (Phenacodus.RING + 1));
 
   /** Displacement field (rings x around): dilate then blur, so the wrap is a continuous bulge with its peaks kept. */
   private filterWrap(f: Float32Array, tmp: Float32Array, rings: number, cols: number) {
@@ -1078,10 +1190,8 @@ export class Phenacodus {
     // poll) rings set square to the local tangent cross on the inside of the bend and fold the skin (a slit
     // between neighbouring rings). Average each ring's forward over a window ~ its own depth.
     for (let r = 0; r < this.nRings; r++) {
-      const sr = (r / (this.nRings - 1)) * BODY_S;
-      const hw = Math.max(1, Math.min(14, Math.round(lerpTab(PROF, sr, 3) * 0.9 / Phenacodus.DS)));
       const F = this.rfS[r].set(0, 0, 0);
-      for (let q = Math.max(0, r - hw); q <= Math.min(this.nRings - 1, r + hw); q++) F.add(this.rf[q]);
+      for (const [q, weight] of FRAME_WEIGHTS[r]) F.addScaledVector(this.rf[q], weight);
       F.normalize();
     }
     for (let r = 0; r < this.nRings; r++) this.rf[r].copy(this.rfS[r]);
@@ -1095,7 +1205,7 @@ export class Phenacodus {
     const bodyUp = new Vector3();
     this.toWorld(0, 1, 0, bodyUp).sub(this.toWorld(0, 0, 0, _d));
     for (let r = 0; r < this.nRings; r++) {
-      const s = (r / (this.nRings - 1)) * BODY_S;
+      const s = this.ringS[r];
       const P = this.rp[r], Fw = this.rf[r];
       up.copy(bodyUp).addScaledVector(Fw, -bodyUp.dot(Fw)).normalize();
       lt.crossVectors(up, Fw).normalize();
@@ -1110,8 +1220,10 @@ export class Phenacodus {
         // keeled chest narrows below, flattened back, slightly flat belly
         if (ct < 0) x *= 1 - keel * 0.45 * ct * ct;
         if (ct > 0.6) y -= (ct - 0.6) * b * 0.12;
-        // mouth & lips: slight groove along the head sides
-        if (s < 0.2 && ct < -0.05 && ct > -0.45) x *= 0.97;
+        // Recesses and raised rims are part of the skin, so they survive clay lighting and every head pose.
+        const relief = this.headRelief[r * (R + 1) + j];
+        x -= st * relief;
+        y += ct * relief;
         p.copy(P).addScaledVector(lt, x).addScaledVector(up, y);
         const vi = r * (R + 1) + j;
         this.wrapLam[vi] = this.wrapLimbs(p, P, -st);
@@ -1134,7 +1246,7 @@ export class Phenacodus {
       }
     }
     // ears
-    const occR = Math.round((S_OCC / BODY_S) * (this.nRings - 1));
+    const occR = this.ringAt(S_OCC);
     const occP = this.rp[occR], occF = this.rf[occR];
     up.copy(bodyUp).addScaledVector(occF, -bodyUp.dot(occF)).normalize();
     lt.crossVectors(up, occF).normalize();
@@ -1210,17 +1322,24 @@ export class Phenacodus {
         }
       }
     }
+    up.copy(bodyUp).addScaledVector(this.rf[0], -bodyUp.dot(this.rf[0])).normalize();
+    p.copy(this.rp[0]).addScaledVector(up, (PROF[0][2] - PROF[0][3]) * 0.5).addScaledVector(this.rf[0], 0.002);
+    put(p);
     this.posAttr.needsUpdate = true;
     this.wrapAttr.needsUpdate = true;
     this.geo.computeVertexNormals();
     // eyes on the head sides
-    const eR = Math.round((0.165 / BODY_S) * (this.nRings - 1));
+    const eR = this.ringAt(EYE_S);
     const eP = this.rp[eR], eF = this.rf[eR];
     up.copy(bodyUp).addScaledVector(eF, -bodyUp.dot(eF)).normalize();
     lt.crossVectors(up, eF).normalize();
+    // high on the side of the head, sunk into the lids (a full bead on the surface read as a toy's eye)
+    const ew = lerpTab(PROF, EYE_S, 1), eh = lerpTab(PROF, EYE_S, 2), ed = lerpTab(PROF, EYE_S, 3);
+    const ey = (eh - ed) * 0.5 + (eh + ed) * 0.5 * Math.cos(EYE_THETA);
     for (let e = 0; e < 2; e++) {
       const sd = e === 0 ? 1 : -1;
-      this.eyes[e].position.copy(eP).addScaledVector(lt, sd * 0.058).addScaledVector(up, -0.004);
+      this.eyes[e].position.copy(eP).addScaledVector(lt, sd * (ew * Math.sin(EYE_THETA) - 0.003)).addScaledVector(up, ey);
+      this.eyes[e].quaternion.setFromRotationMatrix(_eyeM.makeBasis(lt, up, eF));
     }
     PHEN_UNIFORMS.uFurVel.value.copy(this.F).multiplyScalar(this.speed).setY(this.vy);
     PHEN_UNIFORMS.uWet.value = this.wet;
@@ -1235,7 +1354,7 @@ export class Phenacodus {
     for (let i = 0; i < nBody; i += 3) {
       const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
       const c = y - this.world.surfaceY(x, z);
-      if (c < worst) { worst = c; this.minClearS = (Math.floor(i / (Phenacodus.RING + 1)) / (this.nRings - 1)) * BODY_S; }
+      if (c < worst) { worst = c; this.minClearS = this.ringS[Math.floor(i / (Phenacodus.RING + 1))]; }
     }
     return worst;
   }
@@ -1362,7 +1481,9 @@ export class PhenacodusDirector {
       }
       const vCorner = kMax > 1e-3 ? Math.sqrt((0.7 * 9.81) / kMax) : 99;
       if (this.stage === 'bolt') {
-        ph.targetSpeed = Math.min(vCorner, rem > 7 ? 6.0 : rem > 3 ? 3.0 : 1.4);
+        // Shorten the gathering stride on the steep rise out of the drinking hollow.
+        const climbSpeed = 6.0 - 3.4 * smoothstep(0.08, 0.28, ph.slopeAhead());
+        ph.targetSpeed = Math.min(vCorner, rem > 7 ? climbSpeed : rem > 3 ? 3.0 : 1.4);
         if (rem < 0.5) { go('return'); this.setPath(PHEN_RETURN); }
       } else {
         ph.targetSpeed = Math.min(vCorner, this.prog < 2.5 ? 1.1 : rem > 6 ? 2.7 : rem > 2.5 ? 1.5 : 1.0);

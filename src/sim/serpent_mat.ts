@@ -25,6 +25,7 @@ import { CANOPY_GOBO_GLSL, SCAN, WORLD } from '../world/materials';
 export const SERPENT_UNIFORMS = {
   uHeadWet: { value: 0.45 } as IUniform<number>,
   uHeadMud: { value: 0.0 } as IUniform<number>,
+  uNeckRad: { value: 0.55 } as IUniform<number>,
   uPupil: { value: 0.14 } as IUniform<number>,
   uEyeGazeX: { value: 0.0 } as IUniform<number>,
   uEyeGazeY: { value: 0.0 } as IUniform<number>,
@@ -63,53 +64,43 @@ vec3 sw_irid(float ndv, float phase) {
 }
 
 /**
- * Organic staggered keeled diamond dorsal scale cell.
- * Outputs height, tangent-space slopes (dU, dV), cell random ID, AND cell center coordinate (outCell)
- * so biological markings quantize scale-by-scale (like B1.jpg & E1.jpg)!
+ * Overlapping oval shingles in staggered rows. Evaluate the visible height envelope, rather than clipping each
+ * scale to a nearest-cell diamond (which made square tiles). Analytic slopes belong to that same height field;
+ * selecting the highest shingle exposes its curved trailing edge over the tucked root of the next scale.
  */
 vec4 sw_diamondScale(vec2 p, float spread, out vec2 outCell, out vec2 outTilt) {
-  vec2 g1 = p;
-  vec2 i1 = floor(g1);
-  vec2 f1 = fract(g1) - 0.5;
-
-  vec2 g2 = p + vec2(0.5, 0.5);
-  vec2 i2 = floor(g2);
-  vec2 f2 = fract(g2) - 0.5;
-
-  // Per-cell subtle organic center jitter breaks mechanical grid lines!
-  vec2 j1 = vec2(sw_h21(i1 + 3.1) - 0.5, sw_h21(i1 + 9.7) - 0.5) * 0.14;
-  vec2 j2 = vec2(sw_h21(i2 + 41.3) - 0.5, sw_h21(i2 + 73.1) - 0.5) * 0.14;
-  vec2 jf1 = f1 - j1;
-  vec2 jf2 = f2 - j2;
-
-  float d1 = abs(jf1.x) * 1.04 + abs(jf1.y) * 1.18;
-  float d2 = abs(jf2.x) * 1.04 + abs(jf2.y) * 1.18;
-
-  bool pick1 = d1 < d2;
-  vec2 lf = pick1 ? jf1 : jf2;
-  vec2 id = pick1 ? i1 : (i2 + 137.0);
-  outCell = pick1 ? (i1 + 0.5) : (i2);
-  float dL1 = min(d1, d2);
-
-  float rnd = sw_h21(id * 1.31);
-  float rnd2 = sw_h21(id * 2.17 + 11.4);
-  // Subtle per-scale normal tilt so adjacent wet scales glint individually like real keratin tiles!
-  outTilt = vec2(rnd - 0.5, rnd2 - 0.5) * 0.34;
-
-  float gapEdge = 0.50 - spread * 0.095 + (rnd - 0.5) * 0.07;
-  float mask = smoothstep(gapEdge + 0.045, gapEdge - 0.055, dL1);
-
-  // Overlapping scale imbrication: anterior root recessed (-x), posterior raised lip (+x)
-  float imbricate = smoothstep(-0.46, 0.36, lf.x);
-  float dome = sqrt(max(0.0, 1.0 - clamp((dL1 / max(gapEdge, 0.12)) * (dL1 / max(gapEdge, 0.12)), 0.0, 1.0)));
-  // Boid scales are SMOOTH (no keel): low domed shingles, each overlapping the next with a soft step at its free
-  // posterior edge (the old keeled pyramids read as a CG lattice up close)
-  float keel = 0.0;
-  float h = mask * (0.42 + 0.30 * dome + 0.30 * imbricate);
-
-  float dU = (0.55 * mask - 0.85 * (1.0 - mask) * sign(lf.x)) * 0.55 - lf.x * 0.70 * mask + outTilt.x * 0.6 * mask;
-  float dV = -lf.y * 0.85 * mask + outTilt.y * 0.6 * mask;
-  return vec4(h, dU, dV, rnd);
+  vec4 best = vec4(0.14, 0.0, 0.0, 0.5);
+  outCell = floor(p) + 0.5; outTilt = vec2(0.0);
+  for (int row = -1; row <= 1; row++) {
+    float iy = floor(p.y) + float(row);
+    float shift = mod(iy, 2.0) * 0.5;
+    for (int col = -1; col <= 1; col++) {
+      vec2 id = vec2(floor(p.x - shift) + float(col), iy);
+      float rnd = sw_h21(id * 1.31), rnd2 = sw_h21(id * 2.17 + 11.4);
+      vec2 center = id + vec2(0.5 + shift, 0.5) + (vec2(rnd, rnd2) - 0.5) * 0.10;
+      vec2 q = p - center;
+      vec2 size = vec2(0.78, 0.66) * (1.0 - spread * 0.12 + (rnd - 0.5) * 0.06);
+      // Rounded rhombus: narrower tips than fish-scale ellipses, with a soft curved free edge.
+      vec2 aq = max(abs(q / size), vec2(1e-5));
+      float d = pow(pow(aq.x, 1.45) + pow(aq.y, 1.45), 1.0 / 1.45);
+      if (d >= 1.0) continue;
+      float edgeT = clamp((d - 0.80) / 0.20, 0.0, 1.0);
+      float cover = 1.0 - edgeT * edgeT * (3.0 - 2.0 * edgeT);
+      float rootT = clamp((q.x + 0.70) / 1.30, 0.0, 1.0);
+      float rise = rootT * rootT * (3.0 - 2.0 * rootT);
+      float dome = 0.48 + 0.25 * rise + 0.12 * (1.0 - d * d);
+      float h = 0.14 + cover * dome;
+      if (h > best.x) {
+        vec2 dd = sign(q) * pow(aq, vec2(0.45)) / (size * pow(max(d, 1e-4), 0.45));
+        vec2 dc = -6.0 * edgeT * (1.0 - edgeT) / 0.20 * dd;
+        vec2 dh = dc * dome + cover * (vec2(0.25 * 6.0 * rootT * (1.0 - rootT) / 1.30, 0.0) - 0.24 * d * dd);
+        outTilt = (vec2(rnd, rnd2) - 0.5) * 0.12;
+        best = vec4(h, -dh * 0.055 + outTilt * cover, rnd);
+        outCell = center;
+      }
+    }
+  }
+  return best;
 }
 `;
 
@@ -125,7 +116,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
     Object.assign(s.uniforms, WORLD, SCAN, SERPENT_UNIFORMS);
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-        ${isHead ? '' : 'attribute float aWet; attribute float aBend; attribute float aContact; attribute float aMud; attribute float aRad;'}
+        ${isHead ? 'uniform float uNeckRad;' : 'attribute float aWet; attribute float aBend; attribute float aContact; attribute float aMud; attribute float aRad;'}
         varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSUV; varying vec4 vVCol;
         varying float vWet; varying float vBend; varying float vContact; varying float vMud; varying float vRad;`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
@@ -141,11 +132,11 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
           vVCol = vec4(1.0, 1.0, 1.0, 0.0);
           #endif
           ${isHead
-            ? 'vWet = -1.0; vBend = 0.0; vContact = 0.0; vMud = 0.0; vRad = 0.65;'
+            ? 'vWet = -1.0; vBend = 0.0; vContact = 0.0; vMud = 0.0; vRad = uNeckRad;'
             : 'vWet = aWet; vBend = aBend; vContact = aContact; vMud = aMud; vRad = aRad;'}
         }`);
 
-    const fragBody = isHead ? /* glsl */ `
+    const headFragment = /* glsl */ `
       vec3 p = vWPos;
       vec3 nW = normalize(vWNrm);
       float wet = clamp(max(uHeadWet, 1.0 - smoothstep(-0.02, 0.24, p.y - uWaterY)), 0.20, 1.0);
@@ -154,25 +145,14 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       float ventMask = clamp(vVCol.g, 0.0, 1.0);
       float mucosa = smoothstep(0.18, 0.58, clamp(vVCol.b, 0.0, 1.0));
 
-      // Sample 1024x512 anatomical cranial shield maps + seamless rear-neck blend into body diamond scales!
+      // Anatomical cranial shields; the complete body material is blended onto the rear sleeve below.
       vec2 hUv = vec2(clamp(vSUV.x / 0.74, 0.002, 0.998), fract(vSUV.y));
       vec4 hPlate = uScan > 0.5 ? texture2D(tHeadPlates, hUv) : vec4(0.6, 0.8, 0.5, 0.4);
       vec3 hNor = uScan > 0.5 ? (texture2D(tHeadNor, hUv).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
 
-      // Evaluate matching body keeled diamond scales ONLY on the rear occipital sleeve (vSUV.x in [0.46..0.72])
-      // -> seamless head-to-neck transition with zero ALU overhead on front 70% of macro skull!
-      float neckBlend = smoothstep(0.46, 0.72, vSUV.x) * (1.0 - mucosa);
-      vec4 nSc = vec4(hPlate.r, 0.0, 0.0, hPlate.b);
-      if (neckBlend > 0.002) {
-        vec2 neckBase = vec2(vSUV.x * 23.0, vSUV.y * 25.0);
-        vec2 neckWarp = vec2(sw_n2(vec2(vSUV.x * 1.8, vSUV.y * 5.0)) - 0.5, sw_n2(vec2(vSUV.x * 1.8 + 11.7, vSUV.y * 5.0 + 4.3)) - 0.5) * 0.42;
-        vec2 nCell, nTilt;
-        nSc = sw_diamondScale(neckBase + neckWarp, 0.05, nCell, nTilt);
-      }
-
-      float scH = mix(hPlate.r, nSc.x, neckBlend);
-      float scCav = mix(hPlate.g, smoothstep(0.08, 0.42, nSc.x), neckBlend);
-      float scId = mix(hPlate.b, nSc.w, neckBlend);
+      float scH = hPlate.r;
+      float scCav = hPlate.g;
+      float scId = hPlate.b;
       float scWear = hPlate.a;
 
       // World-space tangent frame from derivatives
@@ -187,7 +167,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       float poleFade = smoothstep(0.012, 0.095, hUv.x);
       float microU = (sw_n2(vSUV * vec2(175.0, 105.0)) - 0.5) * 0.14;
       float microV = (sw_n2(vSUV * vec2(175.0, 105.0) + 19.3) - 0.5) * 0.14;
-      vec2 plateSlope = mix(hNor.xy * 0.56 * poleFade, vec2(nSc.y, nSc.z) * 0.52, neckBlend) + vec2(microU, microV);
+      vec2 plateSlope = hNor.xy * 0.56 * poleFade + vec2(microU, microV);
       float mucFold = sin(vSUV.x * 48.0 + sw_n2(vSUV * 22.0) * 3.0) * 0.14;
       vec3 extN = normalize(nW + T * plateSlope.x + B * plateSlope.y);
       vec3 mucN = normalize(nW + (T * mucFold + B * (sw_n2(vSUV * 38.0) - 0.5) * 0.16));
@@ -258,20 +238,19 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       sw_specK = mix(mix(0.85, 1.55, wet) + bead * 1.45, 2.35, mucosa);
       sw_diffK = 1.04;
       sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-    ` : /* glsl */ `
+    `;
+    const bodyFragment = /* glsl */ `
       vec3 p = vWPos;
       vec3 nW = normalize(vWNrm);
-      float wet = clamp(max(vWet, 1.0 - smoothstep(-0.02, 0.20, p.y - uWaterY)), 0.18, 1.0);
+      float wet = clamp(max(${isHead ? 'uHeadWet' : 'vWet'}, 1.0 - smoothstep(-0.02, 0.20, p.y - uWaterY)), 0.18, 1.0);
       float vAo = mix(1.0, 0.58, vContact);
 
       float distVent = abs(fract(vSUV.y) - 0.5);
       float ventMask = 1.0 - smoothstep(0.115, 0.175, distVent);
 
-      // Radius-compensated circumferential scale density so scales keep true biological proportions from mid-body to tail!
-      // Quantize radial rows softly across smooth anatomical girth (18 rows on whip tail -> 34 rows on massive mid-trunk!)
-      // ~2.5 cm scales on the mid-body (boids carry 60-80 dorsal rows), fewer toward the tail
-      float circRows = mix(30.0, 60.0, clamp(vRad, 0.0, 1.0));
-      vec2 baseCoord = vec2(vSUV.x * 40.0, vSUV.y * circRows);
+      // Roughly 2 cm row pitch at the mid-body, fewer rows around the tapering tail.
+      float circRows = mix(40.0, 80.0, clamp(vRad, 0.0, 1.0));
+      vec2 baseCoord = vec2(vSUV.x * 52.0, vSUV.y * circRows);
       // Organic low-frequency biological skin flow warp -> kills mechanical straight carbon-fiber grid lines!
       vec2 skinWarp = vec2(
         sw_n2(vec2(vSUV.x * 1.8, vSUV.y * 5.0)) - 0.5,
@@ -313,7 +292,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
 
       // SCALE-QUANTIZED Paleocene Titanoboa biological saddle & ocellus blotch markings (B1.jpg / E1.jpg!)
       // Evaluating pigment mostly at the scale center (scCell) creates authentic beaded scale mosaics instead of airbrushed stripes!
-      vec2 cellUV = vec2(scCell.x / 40.0, scCell.y / max(12.0, circRows));
+      vec2 cellUV = vec2(scCell.x / 52.0, scCell.y / max(12.0, circRows));
       vec2 patUV = mix(vSUV, cellUV, 0.76);
       float uM = patUV.x;
       float flank = abs(fract(patUV.y + 0.5) - 0.5) * 2.0; // 0 = dorsal crest, 1 = belly
@@ -373,7 +352,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       // Live mud coating picked up from riverbank mud & constriction clearing (collects in scale crevices & lower flanks!)
       float mudPat = sw_fbm2(p.xz * 4.5 + p.y * 5.2);
       float lowBias = smoothstep(0.55, -0.35, nW.y) * 0.65 + 0.35;
-      float mudMask = clamp(vMud * lowBias * smoothstep(0.28, 0.68, mudPat + (1.0 - scH) * 0.38), 0.0, 0.86);
+      float mudMask = clamp(${isHead ? 'uHeadMud' : 'vMud'} * lowBias * smoothstep(0.28, 0.68, mudPat + (1.0 - scH) * 0.38), 0.0, 0.86);
       col = mix(col, vec3(0.032, 0.024, 0.015), mudMask);
 
       // Live wetness darkening & rainbow-boa oil-slick Fresnel iridescence
@@ -404,11 +383,26 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
       col += vec3(0.32, 0.35, 0.30) * bead * pow(max(0.0, dot(normalize(sw_nPerturb + vec3(beadCell.x * 1.8, 0.35, beadCell.y * 1.8)), normalize(uSunDir + V))), 16.0);
 
       diffuseColor.rgb = max(col, vec3(0.014));
-      roughnessFactor = clamp(mix(mix(0.45, 0.56, ventMask) + scRoughJit, 0.09, effWet) - bead * 0.08 + (1.0 - scH) * 0.28, 0.04, 0.88);
-      sw_specK = mix(0.95, 2.35, effWet) + bead * 1.15;
+      roughnessFactor = clamp(mix(mix(0.45, 0.56, ventMask) + scRoughJit, 0.18, effWet) - bead * 0.08 + (1.0 - scH) * 0.28, 0.04, 0.88);
+      sw_specK = mix(0.95, 1.65, effWet) + bead * 1.15;
       sw_diffK = 1.04;
       sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
     `;
+    // The rear sleeve uses exactly the body's pigment, scale coordinates, normal, roughness and wetness.
+    // Matching only a different-sized scale motif left a visible material cuff even when the geometry met.
+    const fragBody = isHead ? headFragment + /* glsl */ `
+      float collarMix = smoothstep(0.48, 0.72, vSUV.x) * (1.0 - mucosa);
+      if (collarMix > 0.0) {
+        vec3 headCol = diffuseColor.rgb, headN = sw_nPerturb, headSSS = sw_sssGlow;
+        float headRough = roughnessFactor, headSpec = sw_specK;
+        { ${bodyFragment} }
+        diffuseColor.rgb = mix(headCol, diffuseColor.rgb, collarMix);
+        sw_nPerturb = normalize(mix(headN, sw_nPerturb, collarMix));
+        sw_sssGlow = mix(headSSS, sw_sssGlow, collarMix);
+        roughnessFactor = mix(headRough, roughnessFactor, collarMix);
+        sw_specK = mix(headSpec, sw_specK, collarMix);
+      }
+    ` : bodyFragment;
 
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\n${SKIN_PARS}`)
@@ -420,7 +414,7 @@ export function serpentSkinMaterial(isHead = false): MeshStandardMaterial {
         reflectedLight.directDiffuse *= sw_gobo; reflectedLight.directSpecular *= sw_gobo;
         reflectedLight.indirectDiffuse *= sw_diffK; reflectedLight.indirectSpecular *= sw_specK;`);
   };
-  m.customProgramCacheKey = () => (isHead ? 'sl-serpent-head-v6' : 'sl-serpent-body-v6');
+  m.customProgramCacheKey = () => (isHead ? 'sl-serpent-head-v7' : 'sl-serpent-body-v7');
   return m;
 }
 

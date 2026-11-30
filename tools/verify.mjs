@@ -51,6 +51,25 @@ for (const sc of ['bough_coil', 'river_emergence', 'prey_constriction', 'macro_a
   const p = await page.evaluate((id) => { window.__lab.scenario(id, true); if (id === 'phenacodus_run') window.__lab.simOnly(5.6); const a = window.__lab.perf(45); const b = window.__lab.perf(45); return a.ms <= b.ms ? a : b; }, sc);
   perfMap[sc] = p.ms;
 }
+await page.close(); page = await loadPage();
+const flight = await page.evaluate(() => {
+  const bird = window.__riverBird, gorge = window.__serpent.gorge, lab = window.__lab;
+  let solid = Infinity, foliage = Infinity;
+  for (let i = 0; i < 1200; i++) {
+    bird.update(i / 1200 * bird.length / 5.5);
+    const p = bird.group.position;
+    solid = Math.min(solid, gorge.bvh.closestPointToPoint(p).distance);
+    for (const o of gorge.occluders) {
+      const dxz = Math.max(0, Math.hypot(p.x - o.x, p.z - o.z) - o.r);
+      foliage = Math.min(foliage, Math.hypot(dxz, Math.max(0, o.y0 - p.y, p.y - o.y1)));
+    }
+  }
+  lab.preset('G1_flight');
+  const a = lab.perf(45), b = lab.perf(45);
+  return { solid, foliage, ms: Math.min(a.ms, b.ms) };
+});
+check('river bird/full circuit clears solids and canopy by the extended half-span', flight.solid > 0.76 && flight.foliage > 0.76, flight);
+perfMap.river_flight = flight.ms;
 // Walk mode (street view at 1.65 m, the whole forest in view): timed walking toward the hunt
 await page.close(); page = await loadPage();
 perfMap.walk_hunt = await page.evaluate(() => {
@@ -248,15 +267,43 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
     L.scenario('phenacodus_run', true);
     let finite = true, maxJump = 0;
     let prev = [P.root.x, P.rootY, P.root.z];
+    const noseEdges = new Array(P.constructor.RING).fill(0), meshIndex = P.skin.geometry.index.array;
+    for (let i = 0; i < meshIndex.length; i += 3) for (let e = 0; e < 3; e++) {
+      const lo = Math.min(meshIndex[i + e], meshIndex[i + (e + 1) % 3]);
+      const hi = Math.max(meshIndex[i + e], meshIndex[i + (e + 1) % 3]);
+      if (lo < noseEdges.length && hi === lo + 1) noseEdges[lo]++;
+    }
+    const noseClosed = noseEdges.every((count) => count === 2);
     // skin continuity: largest gap between neighbouring trunk rings (a fold or a limb-wrap jump tears a slit;
     // before 29 Nov: 0.08-0.13 m at the hip / neck base, a smooth steep rump face is ~0.04 m)
-    let ringGap = 0, ringGapAt = '';
+    let ringGap = 0, ringGapAt = '', headFacing = 1, headFacingAt = '', headFaces = 0;
     const gapScan = () => {
       const a = P.posAttr.array, R = P.constructor.RING + 1, n = P.nRings;
       for (let r = 0; r < n - 1; r++) for (let j = 0; j < R; j++) {
         const i0 = (r * R + j) * 3, i1 = i0 + R * 3;
         const d = Math.hypot(a[i1] - a[i0], a[i1 + 1] - a[i0 + 1], a[i1 + 2] - a[i0 + 2]);
-        if (d > ringGap) { ringGap = d; ringGapAt = `t${P.time.toFixed(2)} s${(r / (n - 1) * 1.78).toFixed(2)} j${j}`; }
+        if (d > ringGap) { ringGap = d; ringGapAt = `t${P.time.toFixed(2)} s${P.ringS[r].toFixed(2)} j${j}`; }
+      }
+      // Actual triangle winding around the cheek/throat: a small ring gap alone cannot detect an inward fold.
+      const centres = P.ringS.map((s, r) => {
+        const c = [0, 0, 0];
+        if (s < 0.14 || s > 0.42) return c;
+        for (let j = 0; j < R - 1; j++) for (let k = 0; k < 3; k++) c[k] += a[(r * R + j) * 3 + k] / (R - 1);
+        return c;
+      });
+      const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const sub = (u, v) => u.map((x, i) => x - v[i]);
+      const index = P.skin.geometry.index.array;
+      for (let i = 0; i < (n - 1) * (R - 1) * 6; i += 3) {
+        const ids = [index[i], index[i + 1], index[i + 2]], rings = ids.map((v) => Math.floor(v / R));
+        if (rings.some((r) => P.ringS[r] < 0.14 || P.ringS[r] > 0.4)) continue;
+        const v = ids.map((id) => [a[id * 3], a[id * 3 + 1], a[id * 3 + 2]]);
+        const normal = cross(sub(v[1], v[0]), sub(v[2], v[0]));
+        const radial = [0, 1, 2].map((k) => v.reduce((sum, p, j) => sum + p[k] - centres[rings[j]][k], 0) / 3);
+        const facing = normal.reduce((sum, x, k) => sum + x * radial[k], 0) / Math.max(1e-15, Math.hypot(...normal) * Math.hypot(...radial));
+        headFaces++;
+        if (!Number.isFinite(facing)) finite = false;
+        if (facing < headFacing) { headFacing = facing; headFacingAt = `t${P.time.toFixed(2)} s${P.ringS[rings[0]].toFixed(3)}`; }
       }
     };
     for (let f = 0; f < 60 * 22.5; f++) {
@@ -275,6 +322,7 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
       minClear: +st.minClear.toFixed(3), gallopT: +st.gallopT.toFixed(2), flightFrac: +(st.flight / Math.max(1e-3, st.gallopT)).toFixed(2),
       looped: stages.has('drink'), reachAt: st.reachAt, clearAt: st.clearAt,
       ringGap: +ringGap.toFixed(3), ringGapAt,
+      headFacing: +headFacing.toFixed(4), headFacingAt, headFaces, noseClosed,
     };
   });
   check('phenacodus/run loop: planted hooves fixed, within reach, clear of the ground, gallop suspension',
@@ -282,6 +330,9 @@ for (const sc of ['prey_constriction', 'ambush_hunt']) {
       && r.flightFrac > 0.15 && r.flightFrac < 0.6 && r.looped, r);
   check('phenacodus/skin continuous: no slit between neighbouring trunk rings (fold / limb-wrap jump < 0.06 m)',
     r.ringGap < 0.06, { ringGap: r.ringGap, at: r.ringGapAt });
+  check('phenacodus/head: cheek and throat triangles stay outward through the full run',
+    r.finite && r.headFaces > 0 && r.headFacing > 0, { minFacing: r.headFacing, at: r.headFacingAt, faces: r.headFaces });
+  check('phenacodus/muzzle: every leading-ring edge is shared by two faces (closed tip)', r.noseClosed, { closed: r.noseClosed });
 }
 
 const gapeState = await page.evaluate(() => {
@@ -320,6 +371,51 @@ const head = await page.evaluate(() => {
 });
 check('serpent/ambush_hunt skull latched on the bite: no spin or jitter through the wrap (< 600 deg/s, < 2 m/s)', head.maxDegPerS < 600 && head.maxHeadMps < 2, head);
 check('serpent/ambush_hunt skull stays on the neck after the bite (< 40 deg skull vs neck; was ~130: head looked torn off)', head.maxSkullNeckDeg < 40, head);
+
+// Check the actual rendered collar, not only the head/neck skeleton angle: the former overlapping meshes could
+// satisfy every capsule check while leaving a visible slit and a closed cap through the skin.
+const collar = await page.evaluate(() => {
+  const L = window.__lab, S = window.__serpent;
+  const h = S.upperSkull, b = S.bodyMesh, hu = h.geometry.attributes.uv, bu = b.geometry.attributes.uv;
+  const hn = h.geometry.attributes.normal, bn = b.geometry.attributes.normal;
+  const hp = h.geometry.attributes.position, ix = h.geometry.index;
+  let rearU = 0;
+  for (let i = 0; i < hu.count; i++) rearU = Math.max(rearU, hu.getX(i));
+  const pairs = [];
+  for (let i = 0; i < hu.count; i++) {
+    if (Math.abs(hu.getX(i) - rearU) > 1e-5 || Math.hypot(hp.getX(i), hp.getY(i)) < 0.05) continue;
+    for (let j = 0; j < bu.count; j++) {
+      if (Math.abs(bu.getX(j) - rearU) < 1e-5 && Math.abs(bu.getY(j) - hu.getY(i)) < 1e-5) { pairs.push([i, j]); break; }
+    }
+  }
+  let capFaces = 0, gap = 0, normalDot = 1, finite = true, samples = 0;
+  for (let k = 0; k < ix.count; k += 3) {
+    if ([0, 1, 2].every(i => Math.abs(hu.getX(ix.getX(k + i)) - rearU) < 1e-5)) capFaces++;
+  }
+  const a = S.pos[0].clone(), c = a.clone(), na = a.clone(), nc = a.clone();
+  for (const [sc, seconds, gape, strike] of [
+    ['bough_coil', 2.5, 0, true], ['macro_anatomy', 2, 0.78, false], ['ambush_hunt', 16, 0, false],
+    ['tree_climb', 8, 0, false], ['river_emergence', 4, 0, false], ['prey_constriction', 3, 0, false], ['root_slalom', 8, 0, false],
+  ]) {
+    L.scenario(sc, true); L.setJaw(gape); if (strike) L.triggerStrike();
+    for (let t = 0; t < seconds; t += 0.25) {
+      L.simOnly(0.25); S.root.updateMatrixWorld(true); samples++;
+      for (const [i, j] of pairs) {
+        h.getVertexPosition(i, a); h.localToWorld(a);
+        b.getVertexPosition(j, c); b.localToWorld(c);
+        gap = Math.max(gap, a.distanceTo(c));
+        na.fromBufferAttribute(hn, i).transformDirection(h.matrixWorld);
+        nc.fromBufferAttribute(bn, j).transformDirection(b.matrixWorld);
+        normalDot = Math.min(normalDot, na.dot(nc));
+        finite &&= [...a.toArray(), ...c.toArray()].every(Number.isFinite);
+      }
+    }
+  }
+  L.setJaw(0);
+  return { pairs: pairs.length, capFaces, maxGap: gap, minNormalDot: normalDot, finite, samples };
+});
+check('serpent/rendered skull collar welded through strike, gape, hunt and locomotion',
+  collar.pairs >= 32 && collar.capFaces === 0 && collar.finite && collar.maxGap < 1e-4 && collar.minNormalDot > 0.999, collar);
 
 // Walk mode: a body that never passes through the gorge, trunks or creatures; eye height held; swim across the deep
 // channel with the head out; jumps; the walkable map never shrinks or splits
@@ -360,7 +456,7 @@ check('walk/deadfall stops a walk and a jump gets you onto / over it', walk.logB
   { blockedAt: walk.logBlocked.side, jumpedTo: walk.logJumped.side, top: walk.logJumped.top });
 check('walk/moves (not stuck) and never NaN', Object.values(walk).every((r) => r.feet.every(Number.isFinite)) && walk.upTheBank.speed > 0.3 && walk.throughForest.speed > 0.5, { upTheBank: walk.upTheBank.speed, throughForest: walk.throughForest.speed });
 const wmap = await page.evaluate(() => {
-  const m = window.__lab.walkMap(0.4), c = [0, 0, 0, 0, 0, 0];
+  const m = window.__lab.walkMap(0.4), c = [0, 0, 0, 0, 0, 0, 0];
   for (const v of m.code) c[v]++;
   // cut-off islands (standable but unreachable) by connected component
   const seen = new Uint8Array(m.code.length); let worst = 0;
@@ -375,6 +471,34 @@ const wmap = await page.evaluate(() => {
   return { foot: Math.round(c[1] * a), swim: Math.round(c[5] * a), cutOff: Math.round(c[2] * a), largestIsland: +(worst * a).toFixed(1) };
 });
 check('walk/map: >= 3000 m2 reachable on foot + swimming, no cut-off island > 4 m2', wmap.foot + wmap.swim >= 3000 && wmap.largestIsland <= 4, wmap);
+
+// ---- downstream ledge falls (falls_field.ts / falls.ts): continuous with the river, explorable on foot
+const fl = await page.evaluate(() => {
+  const L = window.__lab, F = L.falls();
+  L.scenario('bough_coil', false);
+  const run = (x, z, yaw, sec) => {
+    L.walk(true, { x, z, yaw, pitch: 0 }); L.walkInput({ f: 0, s: 0, yaw, pitch: 0 }); L.walkStep(0.3);
+    let minY = 99, maxY = -99;
+    const n = Math.round(sec / 0.5);
+    for (let i = 0; i < n; i++) { L.walkInput({ f: 1, s: 0, yaw, pitch: 0 }); L.walkStep(0.5); const st = L.walkState(); minY = Math.min(minY, st.feet[1]); maxY = Math.max(maxY, st.feet[1]); }
+    L.walkInput({ f: 0, s: 0 }); L.walkStep(0.2);
+    const st = L.walkState();
+    return { feet: st.feet.map((v) => +v.toFixed(2)), depth: +st.depth.toFixed(2), minY: +minY.toFixed(2), maxY: +maxY.toFixed(2) };
+  };
+  const down = run(F.rampTop[0], F.rampTop[1], F.downYaw, 11);
+  const up = run(down.feet[0], down.feet[2], F.downYaw + Math.PI, 13);
+  const toPool = Math.atan2(-(F.pool[0] - F.rampBot[0]), -(F.pool[1] - F.rampBot[1]));
+  const wade = run(F.rampBot[0], F.rampBot[1], toPool, 6);
+  L.walk(false);
+  return { F, down, up, wade };
+});
+check('falls/sheet leaves the river surface and ends under the pool surface', Math.abs(fl.F.topMax - fl.F.upLevel) < 0.06 && Math.abs(fl.F.topMin - fl.F.upLevel) < 0.06 && fl.F.botMax < fl.F.poolLevel && fl.F.wetColumns > 40,
+  { topMin: fl.F.topMin, topMax: fl.F.topMax, botMax: fl.F.botMax, up: fl.F.upLevel, pool: fl.F.poolLevel, cols: fl.F.wetColumns });
+check('falls/plunge pool sits FALLS_H below the river and is > 1.5 m deep', Math.abs(fl.F.upLevel - fl.F.poolLevel - fl.F.H) < 1e-3 && fl.F.poolLevel - fl.F.poolBed > 1.5,
+  { up: fl.F.upLevel, pool: fl.F.poolLevel, bed: fl.F.poolBed });
+check('falls/walk down the gully path to the pool shore (> 3.5 m drop, dry)', fl.down.feet[1] < fl.F.upLevel - 3.5 && fl.down.depth < 0.5, fl.down);
+check('falls/walk back up the gully onto the upper bank', fl.up.feet[1] > fl.F.upLevel + 0.5, fl.up);
+check('falls/wade into the plunge pool from the shore', fl.wade.depth > 0.3, fl.wade);
 
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 

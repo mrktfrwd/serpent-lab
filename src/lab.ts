@@ -19,10 +19,13 @@ import { loadScans, WORLD } from './world/materials';
 import { buildGorgeArena } from './world/gorge';
 import { makeCanopyFall } from './world/fall';
 import { makeFootprints } from './world/prints';
-import { River, riverCenterX, WATER } from './water/river';
+import { River, riverCenterX, WATER, waterLevelAt } from './water/river';
+import { FALLS_PLUNGE, fallsSheetStats, makeFallsWater } from './world/falls';
+import { FALLS, fallsWorld, FALLS_H, RAMP } from './water/falls_field';
 import { WaterWake } from './water/wake';
 import { Titanoboa, type SerpentScenario } from './sim/serpent';
 import { DyrosauridPrey } from './sim/dyrosaurid';
+import { RiverBird } from './sim/river_bird';
 import { Phenacodus, PhenacodusDirector } from './sim/phenacodus';
 import { restoreState, snapState } from './sim/state_snap';
 import { Walker } from './walk';
@@ -83,6 +86,9 @@ world.add(studioAmb, studioFill);
 // ------------------------------------------------------------------ gorge arena, river, dyrosaurid prey & live Titanoboa
 const gorge = await buildGorgeArena();
 world.add(gorge.root);
+const riverBird = new RiverBird();
+world.add(riverBird.group);
+let birdFollow = false;
 fx.add(gorge.motes);
 // leaves and needles drifting down out of the canopy around the walker
 const canopyFall = makeCanopyFall();
@@ -120,6 +126,9 @@ fx.add(orbWebs.group);
 
 const river = new River(84, 144);
 water.add(river.mesh);
+const falls = makeFallsWater();
+water.add(falls.sheet);
+fx.add(falls.mist);
 const wake = new WaterWake();
 
 const crocPos = new Vector3(-5.7, gorge.heightAt(-5.7, 4.3) + 0.42, 4.3);
@@ -167,6 +176,7 @@ const sound = new Soundscape({
     return { d: Math.hypot(x - wx, 0), x: wx, z };
   },
   riffle: { x: riverCenterX(8.2) - 1.4, z: 8.2 },
+  falls: { x: FALLS_PLUNGE.x, y: FALLS_PLUNGE.y, z: FALLS_PLUNGE.z },
 });
 const _sv = new Vector3(), _sf = new Vector3(), _sn = new Vector3(), _sc = new Vector3();
 const walker = new Walker({
@@ -231,17 +241,26 @@ addPathLine(gorge.cypressPath.bough.map((n) => n.p), 0x4ef59c, 0.14);
 }
 
 // ------------------------------------------------------------------ camera presets & scenarios
-type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory';
+type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory' | 'G1_flight' | 'H1_falls' | 'I1_brink';
 type ShadeMode = 'normal' | 'ao' | 'clay' | 'wire';
 type LightMode = 'forest' | 'studio';
 
 interface CamPreset { lbl: string; target: [number, number, number]; yaw: number; pitch: number; dist: number; fov: number }
+/** orbit preset that puts the camera at `from` looking at `at` (orbit: cam = target + (sin yaw cos p, sin p, cos yaw cos p) * dist) */
+function lookFrom(from: { x: number; z: number }, fy: number, at: { x: number; z: number }, ay: number, lbl: string, fov: number): CamPreset {
+  const dx = from.x - at.x, dy = fy - ay, dz = from.z - at.z, dist = Math.hypot(dx, dy, dz);
+  return { lbl, target: [at.x, ay, at.z], yaw: Math.atan2(dx, dz), pitch: Math.asin(dy / dist), dist, fov };
+}
 const CAM_PRESETS: Record<CamPresetId, CamPreset> = {
   A1_gorge:      { lbl: 'A1 Gorge',      target: [-0.8, 1.75, -2.2], yaw: 0.08, pitch: 0.06, dist: 14.0, fov: 54 },
   B1_bough:      { lbl: 'B1 Bough',      target: [gorge.boughMid.x + 0.18, gorge.boughMid.y - 0.36, gorge.boughMid.z + 0.25], yaw: 0.10, pitch: 0.04, dist: 5.65, fov: 45 },
   C1_macro:      { lbl: 'C1 Macro Head', target: [0, 3.0, 0], yaw: 0.35, pitch: 0.08, dist: 1.25, fov: 35 },
   D1_emerge:     { lbl: 'D1 River Bank', target: [1.18, 0.56, 0.88], yaw: -0.22, pitch: 0.14, dist: 4.95, fov: 44 },
   E1_mud:        { lbl: 'E1 Constrict',  target: [crocPos.x + 0.14, crocPos.y + 0.06, crocPos.z + 0.08], yaw: 0.16, pitch: 0.18, dist: 3.45, fov: 42 },
+  G1_flight: { lbl: 'G1 River Flight', target: [0, 3, 7], yaw: 1.15, pitch: 0.22, dist: 2.35, fov: 40 },
+  // falls frame (falls_field): a = metres downstream of the lip, c = across (+ = left / east bank)
+  H1_falls: lookFrom(fallsWorld(13.5, -3.2), -FALLS_H + 1.5, fallsWorld(0.6, 0.2), -FALLS_H * 0.55, 'H1 Falls', 44),
+  I1_brink: lookFrom(fallsWorld(-6.0, 1.2), 2.6, fallsWorld(7, 0), -FALLS_H, 'I1 Brink', 50),
   F1_understory: { lbl: 'F1 Understory', target: [4.2, 0.55, 5.4], yaw: -0.46, pitch: 0.09, dist: 6.2, fov: 50 },
 };
 
@@ -291,6 +310,8 @@ function focusHead(yaw = 1.12, pitch = 0.07, dist = 1.16, fov = 34) {
 }
 
 function applyPreset(id: CamPresetId) {
+  birdFollow = id === 'G1_flight';
+  phenFollow = false;
   activePreset = id;
   if (id === 'C1_macro') {
     focusHead(1.12, 0.07, 1.16, 34);
@@ -307,6 +328,7 @@ function applyPreset(id: CamPresetId) {
 }
 
 function applyScenario(id: SerpentScenario, autoCam = true) {
+  birdFollow = false;
   serpent.setScenario(id);
   phen.group.visible = id === 'phenacodus_run';
   if (id === 'phenacodus_run') { phenDirector.reset(); phenFollow = true; }
@@ -469,6 +491,8 @@ function updateHeroShadow() {
 
 function drawFrame(dt: number) {
   const t0 = performance.now();
+  riverBird.update(simTime);
+  if (birdFollow && !walker.active) orbit.target.copy(riverBird.group.position);
   if (phenFollow && serpent.scenario === 'phenacodus_run') {
     // soft follow (keeps the user's orbit yaw / distance)
     _phenT.set(phen.root.x, phen.rootY - 0.05, phen.root.z);
@@ -509,6 +533,9 @@ function drawFrame(dt: number) {
   // the 44 m wake field scrolls with the walker (centre on the scenario area otherwise)
   if (walker.active) wake.update(gl, dt, walker.feet.x, walker.feet.z); else wake.update(gl, dt, 0, 0);
   river.mesh.visible = waterOn;
+  falls.sheet.visible = falls.mist.visible = waterOn;
+  if (walker.active) canopyFall.stampDrips(simTime, dt, camera.position, gorge.heightAt, WORLD.uDrips.value);
+  else for (const spot of WORLD.uDrips.value) spot.w = 0;
   WATER.uTime.value = simTime;
   WATER.uFlow.value = riverFlow;
   WATER.uCamPos.value.copy(camera.position);
@@ -690,7 +717,7 @@ ui.innerHTML = `
       </div>
     </div>
     <div class="lab-sec">
-      <div class="lab-lbl"><span>Visual Bible Views</span><span>A1 – F1</span></div>
+      <div class="lab-lbl"><span>Visual Bible Views</span><span>A1 – I1</span></div>
       <div class="lab-grid">
         ${PRESET_LIST.map(([id, c]) => `<button class="lab-btn alt" data-cam="${id}">${c.lbl}</button>`).join('')}
       </div>
@@ -889,6 +916,7 @@ function setWalk(on: boolean, atSpawn = false) {
     walker.place(x, z, yaw, pitch);
     walker.fov = 58;
     walker.focus = walkFocusTarget = 6;
+    birdFollow = false;
     walker.active = true;
     ui.classList.add('walking');
     canvas.classList.add('walk');
@@ -996,7 +1024,7 @@ const labApi = {
   setDof(amt: number) { dofStrength = amt; drawFrame(1 / 60); },
   setLure(x: number, y: number, z: number) { serpent.setLure(new Vector3(x, y, z)); },
   setCam(opts: { target?: [number, number, number]; yaw?: number; pitch?: number; dist?: number; fov?: number }) {
-    if (opts.target) { orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); phenFollow = false; }
+    if (opts.target) { birdFollow = false; orbit.target.set(...opts.target); orbit.pan.set(0, 0, 0); phenFollow = false; }
     if (opts.yaw !== undefined) orbit.yaw = opts.yaw;
     if (opts.pitch !== undefined) orbit.pitch = opts.pitch;
     if (opts.dist !== undefined) orbit.dist = opts.dist;
@@ -1052,6 +1080,17 @@ const labApi = {
   /** review: show / hide every object with this name in any scene */
   setVisible(name: string, on: boolean) { let n = 0; for (const sc of [world, water, fx]) sc.traverse((o) => { if (o.name === name) { o.visible = on; n++; } }); drawFrame(1 / 60); return n; },
   webs() { return orbWebs.group.children.length ? (orbWebs as unknown as { centres?: number[][] }).centres ?? [] : []; },
+  /** falls probe (verify): sheet ends vs the two water levels, pool depth, the gully path ends */
+  falls() {
+    const P = fallsWorld(3, 0), U = fallsWorld(-8, 0.35);
+    const top = fallsWorld(RAMP.a0 - 1, RAMP.c), bot = fallsWorld(RAMP.a1, RAMP.c);
+    return {
+      ...fallsSheetStats(), H: FALLS_H,
+      upLevel: waterLevelAt(U.x, U.z), poolLevel: waterLevelAt(P.x, P.z), poolBed: gorge.heightAt(P.x, P.z),
+      rampTop: [top.x, top.z], rampBot: [bot.x, bot.z], downYaw: Math.atan2(-FALLS.fx, -FALLS.fz),
+      pool: [P.x, P.z],
+    };
+  },
   walkMap(res = 0.25) { return walker.reachMap(WALK_SPAWN.x, WALK_SPAWN.z, res); },
   stepFwd() { stepForwardFrame(); drawFrame(1 / 60); return this.state(); },
   /** record-and-step (like the live loop): n frames with back-step history */
@@ -1107,4 +1146,4 @@ const labApi = {
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
 Object.assign(window as unknown as Record<string, unknown>, { __sound: sound });
-if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __serpent: serpent, __walker: walker, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __riverBird: riverBird, __serpent: serpent, __walker: walker, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });

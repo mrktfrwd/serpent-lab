@@ -21,6 +21,7 @@
 import { Line3, Ray, Vector3 } from 'three';
 import type { MeshBVH } from 'three-mesh-bvh';
 import type { GorgeArena } from './world/gorge';
+import { fallsWalkable } from './water/falls_field';
 
 export interface WalkBody { /** creature capsules (world) to keep the walker out of */ caps: { a: Vector3; b: Vector3; r: number }[] }
 
@@ -46,6 +47,10 @@ const MAX_WADE = 0.95, SWIM_SINK = 1.40, SWIM_DEPTH = 1.15;
 const SPEED_SWIM = 0.95, SPEED_SWIM_FAST = 1.4, JUMP_V = 3.5, G = 9.81;
 /** walkable area: the whole gorge set out to the forest on the walls (the closures past the river bends beyond) */
 const BOUNDS = { x0: -31, x1: 31, z0: -34, z1: 27 };
+/** the walkable set: the original rectangle plus the falls basin, its gully path and the lower river (falls_field) */
+const MAP = { x0: -36, x1: 31, z0: -34, z1: 40.5 };
+const inBounds = (x: number, z: number) =>
+  (x >= BOUNDS.x0 && x <= BOUNDS.x1 && z >= BOUNDS.z0 && z <= BOUNDS.z1) || fallsWalkable(x, z);
 
 const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3();
 const _seg = new Line3();
@@ -118,7 +123,8 @@ export class Walker {
         if (this.canStand(x + Math.cos(a) * r, z + Math.sin(a) * r)) { x += Math.cos(a) * r; z += Math.sin(a) * r; break; }
       }
     }
-    this.feet.set(clamp(x, BOUNDS.x0, BOUNDS.x1), 0, clamp(z, BOUNDS.z0, BOUNDS.z1));
+    if (!inBounds(x, z)) { x = clamp(x, BOUNDS.x0, BOUNDS.x1); z = clamp(z, BOUNDS.z0, BOUNDS.z1); }
+    this.feet.set(x, 0, z);
     this.groundY = this.ground(this.feet.x, this.feet.z);
     this.feet.y = this.support(this.feet.x, this.feet.z);
     this.yaw = yaw; this.pitch = pitch;
@@ -133,7 +139,7 @@ export class Walker {
 
   /** Is (x, z) a legal place to stand (dry or shallow, inside the set, clear of solids)? */
   canStand(x: number, z: number) {
-    if (x < BOUNDS.x0 || x > BOUNDS.x1 || z < BOUNDS.z0 || z > BOUNDS.z1) return false;
+    if (!inBounds(x, z)) return false;
     const g = this.ground(x, z);
     if (this.w.waterY(x, z) - g > MAX_WADE * 0.8) return false;
     for (const s of this.solidsNear(x, z)) if (Math.hypot(x - s.x, z - s.z) < s.r + RADIUS) return false;
@@ -307,7 +313,11 @@ export class Walker {
 
   private moveBy(dx: number, dz: number) {
     const ox = this.feet.x, oz = this.feet.z;
-    let nx = clamp(ox + dx, BOUNDS.x0, BOUNDS.x1), nz = clamp(oz + dz, BOUNDS.z0, BOUNDS.z1);
+    let nx = ox + dx, nz = oz + dz;
+    // edge of the set: slide along it (axis moves), else stay
+    if (!inBounds(nx, nz)) {
+      if (inBounds(nx, oz)) nz = oz; else if (inBounds(ox, nz)) nx = ox; else { nx = ox; nz = oz; }
+    }
     // step height and slope: refuse a move whose support rises more than a step above the feet (or ~40 deg sustained
     // on dry ground); in the air the feet are higher, so a jump clears a log or gets you up onto a boulder
     const g0 = this.support(ox, oz), g1 = this.support(nx, nz);
@@ -449,15 +459,17 @@ export class Walker {
   /**
    * Walkability map (review tool): BFS from (sx, sz) over a `res` m grid with the walker's own rules (step, slope,
    * swimming, body clearance). Codes: 0 solid (body would intersect), 1 reachable on foot, 2 standable but unreachable,
-   * 3 deep water not reached, 4 too steep to stand, 5 reachable swimming. Returns the grid row-major over BOUNDS.
+   * 3 deep water not reached, 4 too steep to stand, 5 reachable swimming, 6 outside the set. Row-major over MAP.
    */
   reachMap(sx: number, sz: number, res = 0.25) {
-    const nx = Math.round((BOUNDS.x1 - BOUNDS.x0) / res) + 1, nz = Math.round((BOUNDS.z1 - BOUNDS.z0) / res) + 1;
+    const nx = Math.round((MAP.x1 - MAP.x0) / res) + 1, nz = Math.round((MAP.z1 - MAP.z0) / res) + 1;
     const code = new Uint8Array(nx * nz);
     const save = this.feet.clone(), saveG = this.groundY;
-    const X = (i: number) => BOUNDS.x0 + i * res, Z = (k: number) => BOUNDS.z0 + k * res;
+    const X = (i: number) => MAP.x0 + i * res, Z = (k: number) => MAP.z0 + k * res;
     for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
-      const x = X(i), z = Z(k), g = this.ground(x, z);
+      const x = X(i), z = Z(k);
+      if (!inBounds(x, z)) { code[k * nx + i] = 6; continue; }
+      const g = this.ground(x, z);
       if (this.w.waterY(x, z) - g > SWIM_DEPTH) { code[k * nx + i] = 3; continue; }
       const sl = Math.max(Math.abs(this.w.gorge.heightAt(x + 0.2, z) - this.w.gorge.heightAt(x - 0.2, z)), Math.abs(this.w.gorge.heightAt(x, z + 0.2) - this.w.gorge.heightAt(x, z - 0.2))) / 0.4;
       if (sl > 0.85) { code[k * nx + i] = 4; continue; }
@@ -465,7 +477,7 @@ export class Walker {
       code[k * nx + i] = this.penetration() > 0.06 ? 0 : 2;
     }
     // BFS with the step rule between neighbours
-    const si = Math.round((sx - BOUNDS.x0) / res), sk = Math.round((sz - BOUNDS.z0) / res);
+    const si = Math.round((sx - MAP.x0) / res), sk = Math.round((sz - MAP.z0) / res);
     const q: number[] = [];
     let head = 0;
     if (code[sk * nx + si] === 2) { code[sk * nx + si] = 1; q.push(sk * nx + si); }
@@ -481,7 +493,7 @@ export class Walker {
       }
     }
     this.feet.copy(save); this.groundY = saveG;
-    return { nx, nz, res, x0: BOUNDS.x0, z0: BOUNDS.z0, code: Array.from(code) };
+    return { nx, nz, res, x0: MAP.x0, z0: MAP.z0, code: Array.from(code) };
   }
 
   /** penetration split by source (debug / verify) */
