@@ -31,6 +31,8 @@ import { restoreState, snapState } from './sim/state_snap';
 import { Walker } from './walk';
 import { Soundscape } from './audio';
 import { OrbWebs, type WebSpec } from './world/orb_web';
+import { installShadowCascade } from './core/cascade';
+installShadowCascade();   // near + far sun shadow cascades (before any material compiles)
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
@@ -74,6 +76,14 @@ Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, n
 sun.shadow.bias = -0.00035;
 sun.shadow.normalBias = 0.024;
 world.add(sun, sun.target);
+// far cascade: same sun, adds no light, only a wide shadow map that light 0 falls back to outside its tight frustum
+const sunFar = new DirectionalLight(new Color(1, 1, 1), 0);
+sunFar.castShadow = true;
+sunFar.shadow.mapSize.set(2048, 2048);
+Object.assign(sunFar.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 10, far: 180 });
+sunFar.shadow.bias = -0.00035;
+sunFar.shadow.normalBias = 0.045;
+world.add(sunFar, sunFar.target);
 
 const hemi = new HemisphereLight(new Color(0.58, 0.66, 0.60), new Color(0.10, 0.12, 0.08), 0.56);
 world.add(hemi);
@@ -467,26 +477,48 @@ function seekToTime(targetSec: number) {
 }
 
 const camFocus = new Vector3();
+/** test-only render overrides (parity probe) */
+const qOverride: { rays?: number } = {};
 const _c3 = new Vector3();
 let walkFocusTarget = 6;
 let gpStartWas = false;
-/** Dynamically fit the 2048x2048 directional shadow frustum to the hero focus -> sub-cm macro shadows in C1, 3x sharper coils in E1/B1! */
-function updateHeroShadow() {
-  // walk mode: +-22 m around a point 10 m ahead (a +-12 m frustum left a hard sunlit band past its edge, read as pale bars)
-  const half = walker.active ? 22 : Math.max(2.6, Math.min(22.0, orbit.dist * 1.45));
-  const sc = sun.shadow.camera;
+const _shF = new Vector3(), _shR = new Vector3(), _shU = new Vector3();
+/** Fit a frustum (half-size `half`, centred on `c`) to a shadow light, texel-quantised against shimmer. */
+function fitShadow(light: DirectionalLight, half: number, c: Vector3) {
+  const sc = light.shadow.camera;
   if (Math.abs(sc.right - half) > 0.05) {
     sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
     sc.updateProjectionMatrix();
   }
-  // Texel-quantize shadow target lightly to prevent shimmering on gentle orbits
-  const step = Math.max(0.02, (half * 2) / 512);
-  const tx = Math.round(camFocus.x / step) * step;
-  const ty = Math.round(camFocus.y / step) * step;
-  const tz = Math.round(camFocus.z / step) * step;
-  sun.target.position.set(tx, ty, tz);
-  sun.position.copy(SKY.uSunDir.value).multiplyScalar(75).add(sun.target.position);
-  sun.shadow.normalBias = Math.max(0.004, half * 0.0016);
+  // snap the centre to whole shadow texels IN LIGHT SPACE (across the sun direction): a moving walker / orbit
+  // then slides the frustum without the shadow edges crawling
+  const d = SKY.uSunDir.value as Vector3;
+  _shR.set(0, 1, 0).cross(d).normalize(); _shU.crossVectors(d, _shR);
+  const texel = (half * 2) / light.shadow.mapSize.x;
+  const r = Math.round(c.dot(_shR) / texel) * texel, u = Math.round(c.dot(_shU) / texel) * texel, f = c.dot(d);
+  light.target.position.copy(d).multiplyScalar(f).addScaledVector(_shR, r).addScaledVector(_shU, u);
+  light.position.copy(d).multiplyScalar(75).add(light.target.position);
+  light.shadow.normalBias = Math.max(0.004, half * 0.0016);
+}
+/**
+ * Two sun shadow cascades (src/core/cascade.ts). NEAR (sun): the tight hero frustum -- orbit: fitted to the focus
+ * distance as before; walk: +-7 m centred ~5 m ahead of the eye, the same texel density the orbit camera gets at the
+ * hand-over distance (it used to be ONE +-22 m frustum in walk mode: 3.8x coarser texels, 3.8x the normal bias ->
+ * soft, detached shadows = the walk-mode quality dip). FAR (sunFar): +-28 m, so nothing past the near frustum is
+ * left unshadowed (the old "hard sunlit band" at a single frustum's edge).
+ */
+function updateHeroShadow() {
+  if (walker.active) {
+    const ch = Math.max(0.25, Math.cos(walker.pitch));            // looking down: the near frustum centres under you
+    _c3.set(_wDir.x, 0, _wDir.z).normalize();
+    _shF.copy(walker.eye).addScaledVector(_c3, 5.0 * ch); _shF.y = walker.feet.y;
+    fitShadow(sun, 7.0, _shF);
+    _shF.copy(walker.eye).addScaledVector(_c3, 16.0 * ch); _shF.y = walker.feet.y;
+    fitShadow(sunFar, 28.0, _shF);
+  } else {
+    fitShadow(sun, Math.max(2.6, Math.min(22.0, orbit.dist * 1.45)), camFocus);
+    fitShadow(sunFar, 28.0, camFocus);
+  }
 }
 
 function drawFrame(dt: number) {
@@ -548,7 +580,9 @@ function drawFrame(dt: number) {
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
   R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
-  R.post.uRays.value = walker.active ? 1 : 0;
+  // walk-only canopy shafts: kept, but at 0.55 -- at full strength the veil (+4..10 levels) and its grain were most of
+  // the remaining walk-vs-orbit quality gap once the shadow cascades matched (tools/walk_parity.mjs)
+  R.post.uRays.value = qOverride.rays ?? (walker.active ? 0.55 : 0);
   canopyFall.uOn.value = walker.active && !walker.underwater ? 1 : 0;
   canopyFall.uCam.value.copy(camera.position);
   R.post.uLensWet.value = walker.active && !walker.underwater ? Math.max(0, 1 - walker.sinceSurface / 2.4) ** 1.5 : 0;
@@ -1111,6 +1145,17 @@ const labApi = {
     for (let i = 0; i < n; i++) { stepSim(1 / 60, false); if (i === n - 1 || (i % 6) === 0) drawFrame(1 / 60); }
     drawFrame(1 / 60);
     return this.state();
+  },
+  qOverride(o: { rays?: number }) { Object.assign(qOverride, o); for (const k of Object.keys(o) as (keyof typeof o)[]) if (o[k] === null) delete qOverride[k]; },
+  /** render-quality state (walk / orbit parity probe) */
+  quality() {
+    const sc = sun.shadow.camera;
+    return {
+      walk: walker.active, shadowHalf: +sc.right.toFixed(2), farHalf: +sunFar.shadow.camera.right.toFixed(2), shadowMap: sun.shadow.mapSize.x, normalBias: +sun.shadow.normalBias.toFixed(4),
+      pr: +gl.getPixelRatio().toFixed(2), scale: R.scale, fov: +camera.fov.toFixed(1), near: camera.near, far: camera.far,
+      dof: +(R.post.uDofAmt.value as number).toFixed(3), focus: +(R.post.uFocusDist.value as number).toFixed(2),
+      rays: R.post.uRays.value, lensWet: +(R.post.uLensWet.value as number).toFixed(2), ao: R.ao, contact: R.contact, refl: R.planarRefl,
+    };
   },
   perf(frames = 60) {
     const g = gl.getContext();

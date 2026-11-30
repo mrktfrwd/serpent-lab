@@ -472,7 +472,7 @@ vec3 sl_canopyRays(vec3 ro, vec3 rd, float dist){
   float wl0 = sl_waterLevel(ro.xz);                                 // mist layers on the water the eye is over
   float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uT * 0.618);
   float acc = 0.0;
-  const int N = 12;
+  const int N = 16;   // 12 -> 16 taps: the per-pixel jitter grain (no TAA here) was a visible walk-mode noise floor
   for (int i = 0; i < N; i++){
     float t = tMax * (float(i) + j) / float(N);
     vec3 q = ro + rd * t;
