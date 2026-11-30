@@ -259,6 +259,10 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
         basalt = mix(basalt, oliveMoss * 0.85, ledge * 0.75 * (1.0 - wet * 0.6));
         col = mix(col, basalt, wallK * (1.0 - sub));
         sw_nW = normalize(mix(sw_nW, nSt, wallK));
+        // spray zone: the walls flanking the fall and the pool are kept wet (near-black, glossy) by the mist
+        float sprayT = exp(-max(0.0, abs(ff.y) - 3.0) / 3.2) * step(-2.5, ff.x) * (1.0 - smoothstep(6.0, 12.0, ff.x))
+                     * (1.0 - smoothstep(-3.0, 0.5, p.y - uWaterY));
+        wet = max(wet, sprayT * wallK * 0.9);
       }
     }
     col *= mix(1.0, 0.42, max(wet, puddle * 0.85) * (1.0 - sub * 0.45));
@@ -279,9 +283,25 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     sw_specK *= mix(0.12, 1.0, smoothstep(0.12, 0.72, sw_Rv.y));   // sky only above ~40 deg in a forest clearing
     // the sun glint on wet mud / puddles: a soft sheen, not a blown white patch (wet mud is rough at the mm scale)
     sw_dspecK = mix(1.0, 0.32, max(wet, puddle));
+    // in the falls gorge the walls close the sky off: wet banks reflect dark rock, not a white rim at the waterline
+    if (p.z > 17.0) {
+      float wb = wet * (1.0 - sub);
+      sw_specK *= mix(1.0, 0.35, wb); sw_dspecK *= mix(1.0, 0.25, wb);
+      roughnessFactor = max(roughnessFactor, mix(roughnessFactor, 0.46, wb));   // grazing GGX on a 0.13 band = white rim
+    }
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-gorge-terrain-v15');
+    // SUBMERGED bed: the water-to-stone interface has almost no specular (n 1.33 -> ~1.5, F0 ~ 0.4 %) and the sun
+    // reaching the bed has crossed the water column. The wet-mud sun glint used to stay on under water, so sunlit
+    // gaps on the lower-river bed read as glowing orange "flames" through the tannin (outflow view).
+    if (sub > 0.02) {
+      float dSun = max(0.0, -above) / max(0.25, uSunDir.y);
+      sw_gobo *= mix(1.0, exp(-dSun * 0.42), sub);
+      sw_dspecK *= mix(1.0, 0.06, sub);
+      sw_specK *= mix(1.0, 0.30, sub);
+      roughnessFactor = mix(roughnessFactor, 0.6, sub);
+    }
+  `, 'sl-gorge-terrain-v20');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */
@@ -332,11 +352,11 @@ export function fallsRockMaterial(): MeshStandardMaterial {
     float mac = sw_fbm(p.xz * 0.6 + p.y * 0.42 + col * 3.1);
     float fine = sw_fbm(vec2(p.x * 2.3 + p.z * 1.9, p.y * 1.6));
     // wetness: splash line at the pool, spray beside the sheet (stronger low down), vertical seep streaks
-    float nearSheet = exp(-max(0.0, abs(fl.y) - 2.0) / 2.4) * step(-2.5, fl.x) * (1.0 - smoothstep(6.0, 10.0, fl.x));
+    float nearSheet = exp(-max(0.0, abs(fl.y) - 2.0) / 3.6) * step(-2.5, fl.x) * (1.0 - smoothstep(7.0, 12.0, fl.x));
     float spray = nearSheet * mix(0.45, 1.0, smoothstep(-0.5, -4.5, p.y - uWaterY));
     float seep = smoothstep(0.55, 0.8, sw_n2(vec2((p.x - p.z) * 1.3 + col * 7.0, p.y * 0.12))) * smoothstep(0.2, -2.0, p.y - uWaterY);
     float splash = 1.0 - smoothstep(0.25, 0.9 + mac * 0.3, above);
-    float wet = clamp(max(max(spray, seep * 0.85), splash) + 0.12, 0.0, 1.0);
+    float wet = clamp(max(max(spray, seep * 0.85), splash) + 0.20, 0.0, 1.0);
     vec3 nSt = n;
     vec3 sSt = uScan > 0.5 ? sw_tri(tStone, tStoneN, p, n, 0.66, mix(1.35, 0.6, wet), nSt) : vec3(1.0);
     sw_nW = nSt;
@@ -363,7 +383,7 @@ export function fallsRockMaterial(): MeshStandardMaterial {
     sw_dspecK = mix(1.0, 0.6, wet);
     sw_diffK = 0.92;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-falls-basalt-v2');
+  `, 'sl-falls-basalt-v3');
 }
 
 /** Hero gnarled cypress bark: deep umber crevices, silver-taupe bark ridges, velvety emerald moss & lichen (A1/B1/C1). */

@@ -117,7 +117,8 @@ export function inFallsClearing(x: number, z: number): boolean {
   if (z < 17) return false;
   const f = fallsField(x, z);
   if (f.dPool < 2.4 && f.a > -3.5) return true;
-  if (f.ramp > 0.05 && Math.abs(f.c - RAMP.c) < RAMP.half + 0.9) return true;
+  // the gully path keeps a clear corridor (a trunk at 2.3 m filled the view walking down it)
+  if (f.ramp > 0.05 && Math.abs(f.c - RAMP.c) < RAMP.half + 2.0) return true;
   if (f.low > 0.02 && f.low < 0.98 && f.ramp < 0.05) return true;   // the steep corridor walls
   return false;
 }

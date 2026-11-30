@@ -27,6 +27,7 @@ for (const v of VIEWS) {
   const r = await p.evaluate(async (v) => {
     const L = window.__lab;
     L.setShade(v.shade ?? 'normal'); L.setWater(v.water ?? true);
+    if (L.qOverride) L.qOverride({ rays: null, refl: null, sheet: null, mist: null, ...(v.q ?? {}) });
     if (v.walk) {
       L.scenario('bough_coil', false);
       L.walk(true, { x: v.walk.x, z: v.walk.z, yaw: v.walk.yaw, pitch: v.walk.pitch ?? 0 });

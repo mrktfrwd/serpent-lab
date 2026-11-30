@@ -262,11 +262,15 @@ void main(){
     // boil: broken into churning cells round the impact line (a flat white patch read as plaster)
     float cells = smoothstep(0.30, 0.72, sw_fbm(vW.xz * 1.9 + SL_FALLS_F * (-uTime * 1.3)) * 0.6 + churn * 0.5);
     // centred on the impact line ~1.6 m out from the face (the curtain flies out); behind it, dark churn
-    float boil = exp(-(fl.x - 1.6) * (fl.x - 1.6) / 1.3) * cover * mix(0.35, 1.0, cells);
+    float boil = exp(-(fl.x - 1.6) * (fl.x - 1.6) / 2.1) * cover * mix(0.45, 1.0, cells);
+    // the core of the impact line is a solid white-water mound, not lace (W2)
+    float boilCore = exp(-(fl.x - 1.5) * (fl.x - 1.5) / 0.55) * cover;
     float raft = exp(-runOut / 4.2) * smoothstep(0.52, 0.80, sw_fbm(vec2(fl.y * 0.85 + sin(runOut * 0.55) * 0.6, runOut * 0.62 - uTime * 0.48)));
     raft *= (0.35 + 0.65 * smoothstep(0.0, 0.2, cover + 0.08)) * (0.55 + 0.45 * lace);
-    float pf = clamp(boil * 0.82 + raft * 0.42, 0.0, 0.85) * poolK;
+    float pf = clamp(boil * 0.86 + boilCore * 0.35 + raft * 0.42, 0.0, 0.93) * poolK;
     totalFoam = max(totalFoam, pf);
+    // aerated water is milky, brighter grey-white in the boil core (still within the 0.42-0.50 foam rule)
+    foamCol = mix(foamCol, vec3(0.50, 0.52, 0.47) * (0.66 + 0.34 * uSunAmt), clamp(boilCore * cells, 0.0, 1.0) * poolK);
   }
   col = mix(col, foamCol, totalFoam);
 

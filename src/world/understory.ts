@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { floraMaterial } from './materials';
 import { riverPerpDist } from '../water/river';
 import { distToAnyTrail } from './trails';
-import { fallsLevel, inFallsClearing } from '../water/falls_field';
+import { fallsField, fallsLevel, inFallsClearing, RAMP } from '../water/falls_field';
 
 export interface UnderstoryCtx {
   root: Group;
@@ -342,6 +342,10 @@ export function buildUnderstory(c: UnderstoryCtx) {
     const x = -34 + hash2(i, 601.3) * 68, z = -36 + hash2(i, 603.9) * 66;
     if (!floorOk(x, z, 7.5, 2.4)) continue;
     if (z > 17 && fallsLevel(x, z) < -0.5) continue;      // no deadfall in the falls basin (keeps the gully + shore open)
+    if (z > 12) {                                           // nor lying across / beside the gully path (log ends reach ~4 m)
+      const f = fallsField(x, z);
+      if (Math.abs(f.c - RAMP.c) < RAMP.half + logLen * 0.6 && f.a > RAMP.a0 - logLen * 0.6 && f.a < RAMP.a1 + 3) continue;
+    }
     if (!trunkClear(x, z, logLen * 0.55)) continue;
     if (spots.some(([a, b]) => Math.hypot(a - x, b - z) < 7)) continue;
     spots.push([x, z]);

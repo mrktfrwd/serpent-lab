@@ -478,7 +478,7 @@ function seekToTime(targetSec: number) {
 
 const camFocus = new Vector3();
 /** test-only render overrides (parity probe) */
-const qOverride: { rays?: number } = {};
+const qOverride: { rays?: number; refl?: number; sheet?: number; mist?: number } = {};
 const _c3 = new Vector3();
 let walkFocusTarget = 6;
 let gpStartWas = false;
@@ -566,6 +566,8 @@ function drawFrame(dt: number) {
   if (walker.active) wake.update(gl, dt, walker.feet.x, walker.feet.z); else wake.update(gl, dt, 0, 0);
   river.mesh.visible = waterOn;
   falls.sheet.visible = falls.mist.visible = waterOn;
+  if (qOverride.sheet !== undefined) falls.sheet.visible = waterOn && qOverride.sheet > 0;
+  if (qOverride.mist !== undefined) falls.mist.visible = waterOn && qOverride.mist > 0;
   if (walker.active) canopyFall.stampDrips(simTime, dt, camera.position, gorge.heightAt, WORLD.uDrips.value);
   else for (const spot of WORLD.uDrips.value) spot.w = 0;
   WATER.uTime.value = simTime;
@@ -589,7 +591,7 @@ function drawFrame(dt: number) {
 
   // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
   const focusD = walker.active ? walker.focus : camera.position.distanceTo(camFocus);
-  R.planarRefl = walker.active || focusD > 2.2;
+  R.planarRefl = qOverride.refl !== undefined ? qOverride.refl > 0 : (walker.active || focusD > 2.2);
   R.post.uFocusDist.value = focusD;
   const macroBoost = focusD < 2.4 ? 1.38 : (focusD < 7.0 ? 1.0 : 0.52);
   // walking: a human eye's depth of field is shallow only up close, so a gentler lens than the wildlife presets
@@ -1146,7 +1148,7 @@ const labApi = {
     drawFrame(1 / 60);
     return this.state();
   },
-  qOverride(o: { rays?: number }) { Object.assign(qOverride, o); for (const k of Object.keys(o) as (keyof typeof o)[]) if (o[k] === null) delete qOverride[k]; },
+  qOverride(o: { rays?: number; refl?: number; sheet?: number; mist?: number }) { Object.assign(qOverride, o); for (const k of Object.keys(o) as (keyof typeof o)[]) if (o[k] === null) delete qOverride[k]; },
   /** render-quality state (walk / orbit parity probe) */
   quality() {
     const sc = sun.shadow.camera;

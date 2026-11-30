@@ -88,7 +88,12 @@ export function makeFallsLandform(heightAt: (x: number, z: number) => number) {
       const p = wallPoint(s, d);
       pos.push(p.x, y, p.z); col.push(cav, ledge, (ck % 37) / 37); uv.push(s, y);
     };
-    for (const [d, dy] of shoulder) push(d, yU + dy, 0.9, d > 1.4 ? 1 : 0.4);
+    // dry rock on the brink: column tops stand at their own heights and the edge wanders in plan (a smooth rounded
+    // shoulder along the whole lip read as a ruled kerb in the I1 brink view); the wet chute / ribbons keep the curve
+    const dry = w.na < -0.5 ? ss(0.0, 0.08, lipRockY(w.c)) : 1;
+    const colTop = ((hash(ck, 9.1) - 0.5) * 0.20 + (hash(ck, 9.7) > 0.8 ? 0.10 : 0)) * dry * (1 - 0.5 * (1 - joint));
+    const edgeIn = (hash(ck, 8.3) - 0.5) * 0.16 * dry;
+    for (const [d, dy] of shoulder) push(d + (d < 1.5 ? edgeIn : 0), yU + dy + colTop * ss(1.85, 1.45, d) + (d < 1.5 ? colTop * 0.6 : 0), 0.9, d > 1.4 ? 1 : 0.4);
     const y0 = yU - 0.31, y1 = yL + 0.05;
     for (let j = 1; j <= FACE; j++) {
       const u = j / FACE;
@@ -213,10 +218,13 @@ function sheetGeometry(): BufferGeometry {
     const h = lipDepth(w.c);
     const v0 = launchSpeed(h);
     const yb = -0.28 * h;                                     // brink drawdown (critical depth)
+    // the brink line wanders a little in plan (only ever outward, clear of the rock shoulder): a ruled straight
+    // brink read as a kerb from upstream (I1)
+    const dJ = -0.075 * (1 + Math.sin(s * 2.3 + 0.4)) * (0.6 + 0.4 * Math.sin(s * 5.1 + 1.0));
     // approach on the sill: from 2.5 m back (fading in over the river surface) to the brink
     for (let j = 0; j < PRE; j++) {
       const u = j / (PRE - 1);
-      const d = 2.5 + (BRINK_D - 2.5) * u;
+      const d = 2.5 + (BRINK_D + dJ - 2.5) * u;
       const p = wallPoint(s, d);
       const y = 0.028 * (1 - u) + (yb - 0.0) * Math.pow(ss(0, 1, u), 1.6);
       pos.push(p.x, y, p.z); aT.push(-(d - BRINK_D) / 1.5); aH.push(h); aS.push(s - S_LIP0);
@@ -226,7 +234,7 @@ function sheetGeometry(): BufferGeometry {
     for (let j = 1; j <= FALL + 1; j++) {
       const u = j / (FALL + 1);
       const t = T * Math.pow(u, 0.9);
-      const d = BRINK_D - v0 * t;
+      const d = BRINK_D + dJ - v0 * t;
       const p = wallPoint(s, d);
       const y = yb - 0.5 * G * t * t;
       pos.push(p.x, y, p.z); aT.push(t); aH.push(h); aS.push(s - S_LIP0);
@@ -274,29 +282,39 @@ varying vec3 vW, vN;
 void main(){
   float age = uTime * max(uFlow, 0.2) - vT;
   float thin = 1.0 - smoothstep(0.05, 0.36, vH);
-  // ribbon edges across (the water runs out where the lip rock comes up)
-  float ft0 = max(vT, 0.0);
-  float fray = sw_n2(vec2(vS * 7.0 + 11.3, (uTime * max(uFlow, 0.2) - vT) * 3.1));
-  float edge = smoothstep(0.008, 0.07 + 0.10 * ft0, vH - ft0 * 0.05 * fray);   // ribbon edges fray as they fall
+  float ft = max(vT, 0.0);
+  float fallK = clamp(ft / 1.05, 0.0, 1.0);                     // 0 at the brink -> 1 at the pool (~1.05 s flight)
+  // ribbon edges across (the water runs out where the lip rock comes up), fraying wider as they fall
+  float fray = sw_n2(vec2(vS * 7.0 + 11.3, age * 3.1));
+  float edge = smoothstep(0.008, 0.07 + 0.10 * ft, vH - ft * 0.05 * fray - (sw_n2(vec2(vS * 5.0 + 2.0, vT * 2.0)) - 0.35) * 0.05);
   // fade in over the river surface on the sill (the plane and the sheet are the same water)
   float fadeIn = smoothstep(-0.80, -0.40, vT);
-  // flow-advected structure: lobes, threads, fine streaks (stretch as the water accelerates)
+  // flow-advected structure, stretched along the fall as the water accelerates (W2): broad lobes, mid clumps that
+  // roll down at the flight speed, and fine vertical threads (the "rope" texture of real white water)
+  // the threads wander sideways as they fall (a ruled comb of parallel streaks is the CG tell)
+  float sW = vS + (sw_n2(vec2(vS * 1.9 + 4.0, age * 1.3)) - 0.5) * 0.34 * smoothstep(0.0, 0.6, ft);
   float s1 = sw_n2(vec2(vS * 3.6, age * 2.4));
-  float s2 = sw_n2(vec2(vS * 13.0 + 3.1, age * 1.7 + 1.3));
-  float s3 = sw_n2(vec2(vS * 41.0 + 7.7, age * 1.1 + 4.1));
+  float s2 = sw_n2(vec2(sW * 13.0 + 3.1, age * 1.7 + 1.3));
+  float s3 = sw_n2(vec2(sW * 41.0 + 7.7, age * 1.1 + 4.1));
   float m = s1 * 0.5 + s2 * 0.33 + s3 * 0.17;
-  float ft = max(vT, 0.0);
-  // aeration: glassy over the brink, white within ~0.35 s of falling; thin ribbons go white at once
-  float aer = clamp(smoothstep(0.02, 0.42, ft + thin * 0.22) * (0.72 + 0.5 * s2) + thin * 0.3 * step(0.0, vT), 0.0, 1.0);
-  // break-up: the lower curtain tears into threads and lobes
-  float tear = smoothstep(0.30, 1.05, ft) * (0.6 + 0.4 * thin);
-  float keep = smoothstep(tear * 0.66, tear * 0.66 + 0.16, m);
+  float thr = sw_n2(vec2(sW * 27.0 + 1.9, age * 0.55));
+  float thr2 = sw_n2(vec2(sW * 63.0 + 5.3, age * 0.95 + 2.2));
+  float clump = sw_n2(vec2(sW * 5.5 + 1.7, age * 5.5)) * 0.6 + sw_n2(vec2(sW * 11.0 + 9.1, age * 8.0)) * 0.4;
+  float chunk = smoothstep(0.40, 0.78, clump);
+  // aeration: glassy over the brink, white within ~0.35 s of falling; thin ribbons go white at once; clumps first
+  float aer = clamp(smoothstep(0.02, 0.40, ft + thin * 0.22) * (0.70 + 0.45 * chunk) + thin * 0.3 * step(0.0, vT), 0.0, 1.0);
+  // the last metre into the pool is a white-out (entrained air + spray thrown back up the curtain)
+  float baseK = 1.0 - smoothstep(${(0.15 - FALLS_H).toFixed(3)}, ${(1.3 - FALLS_H).toFixed(3)}, vW.y);
+  aer = max(aer, baseK);
+  // break-up: the lower curtain tears into threads and lobes (less in the white-out)
+  float tear = smoothstep(0.30, 1.05, ft) * (0.6 + 0.4 * thin) * (1.0 - baseK * 0.7);
+  float keep = smoothstep(tear * 0.66, tear * 0.66 + 0.16, m * 0.75 + thr * 0.25);
   float alpha = edge * fadeIn * mix(1.0, keep, tear);
   if (alpha < 0.02) discard;
 
   vec3 V = normalize(uCamPos - vW);
   vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
-  N = normalize(N + vec3(s2 - 0.5, 0.0, s3 - 0.5) * 0.35);
+  N = normalize(N + vec3(s2 - 0.5 + (thr - 0.5) * 0.6, 0.0, s3 - 0.5) * 0.38);
   float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
   float F = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
   // glassy: the rock seen through a tea-amber film (tannin absorption over the film), sky in the Fresnel
@@ -305,20 +323,33 @@ void main(){
   float film = vH * (1.0 + ft * 2.0);
   vec3 Tr = exp(-vec3(0.46, 0.96, 2.45) * film * 2.2);
   vec3 glass = bg * Tr + vec3(0.070, 0.040, 0.012) * (1.0 - Tr) * (0.55 + 0.45 * uSunAmt);
+  // over the sill (before the brink) the scene behind a pixel can be the bright lower valley past the edge, which lit
+  // the approach up as a pale slab: there it is river water over dark rock, like the plane it continues
+  float appr = 1.0 - smoothstep(-0.10, 0.06, vT);
+  glass = mix(glass, min(glass, vec3(0.060, 0.042, 0.020) * (0.6 + 0.4 * uSunAmt)) , appr * 0.85);
   vec3 R = reflect(-V, N);
   glass = mix(glass, sw_sky(vec3(R.x, max(R.y, 0.03), R.z)) * 0.55, clamp(F, 0.0, 0.6));
-  // aerated white water: lit by the overcast (wrap) and the sun break, a little translucent amber in the thin parts
+  // aerated white water, grey-white (never pure white): overcast wrap + sun break, rope threads and rolling clumps
   float wrap = clamp(dot(N, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-  vec3 white = vec3(0.50, 0.52, 0.47) * (0.48 + 0.30 * wrap * uSunAmt * uBreak) * (0.72 + 0.36 * s2);
+  vec3 white = vec3(0.50, 0.52, 0.47) * (0.48 + 0.30 * wrap * uSunAmt * uBreak);
+  float ropeK = smoothstep(0.04, 0.35, ft);                     // ropes form as it falls; the brink roll is smooth
+  white *= mix(0.86, 0.58 + 0.38 * thr + 0.18 * thr2, ropeK) * mix(0.70, 1.20, chunk);
+  // tea-amber core: where the tongue is thick the white is the river's tannin colour seen through bubbly water (W2),
+  // strongest mid-fall between the clumps, gone in the white-out at the base; thin ribbons stay grey-white
+  float coreK = smoothstep(0.16, 0.40, vH) * smoothstep(0.05, 0.30, ft) * (1.0 - smoothstep(0.62, 0.95, fallK)) * (1.0 - baseK);
+  coreK *= 0.55 + 0.45 * (1.0 - chunk);
+  white = mix(white, white * vec3(1.02, 0.80, 0.52), coreK * 0.75);
   white = mix(white, white * vec3(1.0, 0.86, 0.64), (1.0 - aer) * 0.6);
-  // descending lobes: denser, brighter rolls carried down at the flight speed with darker translucent gaps
-  float lobe = smoothstep(0.35, 0.8, sw_n2(vec2(vS * 1.7 + 2.1, age * 4.2)));
-  white *= mix(0.78, 1.12, lobe);
+  // the white-out is denser and a touch brighter (backscatter from the boil)
+  white *= 1.0 + 0.12 * baseK;
   vec3 col = mix(glass, white, aer);
   // glints on the glassy curve of the brink
   vec3 H = normalize(uSunDir + V);
   col += vec3(0.95, 0.88, 0.70) * pow(max(dot(N, H), 0.0), 90.0) * 0.5 * uSunAmt * uBreak * (1.0 - aer);
-  gl_FragColor = vec4(col, alpha * mix(1.0, 0.86, aer));
+  // a walker standing at the brink is inside the sheet's first metre: fade it out near the eye (no camera-plane slab)
+  // (from the brink the eye looks down the face of the sheet edge-on, so the fade reaches further there)
+  float nearK = smoothstep(0.7, mix(2.6, 4.5, step(-1.2, cameraPosition.y)), length(cameraPosition - vW));
+  gl_FragColor = vec4(col, alpha * mix(1.0, mix(0.84, 0.95, baseK), aer) * nearK);
 }
 `;
 
@@ -337,7 +368,7 @@ function buildMist(): Group {
   g.name = 'FallsMist';
   const flow = new Vector3(FALLS.fx, 0, FALLS.fz), side = new Vector3(FALLS.lx, 0, FALLS.lz);
   // puffs: soft, cool, normal-blended (premultiplied) so they veil instead of glowing
-  const n = 30;
+  const n = 64;
   const quad = new InstancedBufferGeometry();
   quad.setAttribute('position', new BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
   quad.setIndex([0, 1, 2, 0, 2, 3]);
@@ -353,16 +384,22 @@ function buildMist(): Group {
       attribute vec4 aSeed;
       varying vec2 vQ; varying float vA;
       void main(){
-        float life = fract(uTime * (0.07 + aSeed.z * 0.05) + aSeed.x);
-        vec3 c = uOrigin + uSide * (aSeed.y - 0.5) * 7.0 + uFlow * (aSeed.w * 2.5 + life * (2.5 + aSeed.z * 3.0));
-        c.y += 0.3 + life * (2.4 + aSeed.w * 2.6);
+        // two populations: drifting mist carried downstream and up (as before), and a dense spray curtain that
+        // boils up along the whole impact line and hangs over the plunge (W2: the base of the fall is lost in it)
+        float curtain = step(0.52, aSeed.z);
+        float life = fract(uTime * mix(0.07 + aSeed.z * 0.05, 0.11 + aSeed.w * 0.07, curtain) + aSeed.x);
+        vec3 cD = uOrigin + uSide * (aSeed.y - 0.5) * 7.0 + uFlow * (aSeed.w * 2.5 + life * (2.5 + aSeed.z * 3.0));
+        cD.y += 0.3 + life * (2.4 + aSeed.w * 2.6);
+        vec3 cC = uOrigin + uSide * (aSeed.y - 0.5) * 8.6 + uFlow * (aSeed.w * 1.4 - 0.45 + life * 1.3);
+        cC.y += 0.15 + life * (1.1 + aSeed.w * 1.6);
+        vec3 c = mix(cD, cC, curtain);
         vec3 toCam = cameraPosition - c; float dc = length(toCam); toCam /= dc;
         vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCam));
         vec3 up = cross(toCam, right);
-        float sz = (1.4 + aSeed.w * 1.6) * (0.7 + life * 1.3);
+        float sz = mix((1.4 + aSeed.w * 1.6) * (0.7 + life * 1.3), (1.5 + aSeed.w * 1.3) * (0.75 + life * 0.9), curtain);
         vec3 wp = c + right * position.x * sz + up * position.y * sz;
         vQ = position.xy;
-        vA = smoothstep(0.0, 0.18, life) * (1.0 - smoothstep(0.5, 1.0, life)) * smoothstep(1.0, 3.5, dc);
+        vA = smoothstep(0.0, 0.18, life) * (1.0 - smoothstep(0.5, 1.0, life)) * smoothstep(1.0, 3.5, dc) * mix(1.0, 1.45, curtain);
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }`,
     fragmentShader: /* glsl */ `
@@ -372,7 +409,7 @@ function buildMist(): Group {
         float d = length(vQ) * 2.0;
         if (d > 1.0) discard;
         float a = pow(1.0 - d, 2.0) * vA * 0.20;
-        vec3 col = vec3(0.30, 0.33, 0.32) * (0.55 + 0.35 * uSunAmt * uBreak);
+        vec3 col = vec3(0.34, 0.37, 0.36) * (0.55 + 0.35 * uSunAmt * uBreak);
         gl_FragColor = vec4(col * a, a);
       }`,
   });
@@ -382,7 +419,7 @@ function buildMist(): Group {
   g.add(puff);
 
   // spray: droplets thrown up and out of the boil on short ballistic arcs
-  const drops = 260;
+  const drops = 420;
   const dp = new Float32Array(drops * 3), ds = new Float32Array(drops * 2);
   for (let i = 0; i < drops; i++) {
     dp[i * 3] = (hash(i, 21) - 0.5) * 6.4;             // across
@@ -408,7 +445,7 @@ function buildMist(): Group {
         c += uSide * (aSeed.x - 0.5) * vh * t;
         c.y += 0.05 + vy * t - 4.9 * t * t;
         vec4 mv = viewMatrix * vec4(c, 1.0);
-        gl_PointSize = clamp(60.0 / max(1.5, -mv.z), 1.2, 4.0);
+        gl_PointSize = clamp(48.0 / max(1.5, -mv.z), 1.0, 3.0);
         vA = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.7, 1.0, t / T)) * step(-0.05, c.y - uOrigin.y);
         gl_Position = projectionMatrix * mv;
       }`,
@@ -418,7 +455,7 @@ function buildMist(): Group {
       void main(){
         float d = length(gl_PointCoord - 0.5) * 2.0;
         if (d > 1.0) discard;
-        float a = (1.0 - d * d) * vA * 0.55;
+        float a = (1.0 - d * d) * vA * 0.32;
         gl_FragColor = vec4(vec3(0.55, 0.57, 0.53) * (0.5 + 0.4 * uSunAmt) * a, a);
       }`,
   });

@@ -621,8 +621,9 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     cobMats.push(new Matrix4().compose(p, q, sc));
   }
   // falls basin talus: broken basalt blocks lodged on the steep corridor walls and piled at their foot
-  for (let i = 0; i < 420 && cobMats.length < 2000; i++) {
-    const w = fallsWorld(-2 + hash2(i, 201.3) * 30, (hash2(i, 203.7) - 0.5) * 30);
+  // (sampled on down the lower reach too: the long east-bank slope past z ~ 40 was one smooth soil ramp)
+  for (let i = 0; i < 1000 && cobMats.length < 2400; i++) {
+    const w = fallsWorld(-2 + hash2(i, 201.3) * 42, (hash2(i, 203.7) - 0.5) * 36);
     const f = fallsField(w.x, w.z);
     if (f.low < 0.05 || f.low > 0.97 || f.cliff > 0) continue;
     if (f.ramp > 0.05 && Math.abs(f.c + 10.2) < 1.9) continue;          // the gully path
@@ -752,7 +753,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     if (rel < lo || rel > hi) return null;
     const f = fallsField(w.x, w.z);
     if (f.cliff > 0 || (f.low > 0.03 && f.low < 0.97 && f.ramp < 0.05)) return null;   // not on the walls
-    if (f.ramp > 0.05 && Math.abs(f.c + 10.2) < 1.6) return null;                      // keep the gully path clear
+    if (f.ramp > 0.05 && Math.abs(f.c + 10.2) < 2.7) return null;                      // keep the gully path clear (a tree fern stood in it)
     const e = 0.35, gx = gorgeHeightAt(w.x + e, w.z) - gorgeHeightAt(w.x - e, w.z), gz = gorgeHeightAt(w.x, w.z + e) - gorgeHeightAt(w.x, w.z - e);
     if (Math.hypot(gx, gz) / (2 * e) > 0.7) return null;
     return { x: w.x, y, z: w.z };
@@ -883,6 +884,28 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     sc.set(s * 1.38, s * 1.15, s * 1.38);
     p.y -= 0.40 * sc.y - 0.05;
     fernMats.push(new Matrix4().compose(p, q, sc));
+  }
+  // gorge walls: ferns rooted on the basalt ledges (flat steps) of the corridor walls down the lower reach -- the
+  // walls were bare soil/rock slopes (trees stay off them, so nothing else grew there)
+  for (let i = 0, placed = 0; i < 7000 && placed < 220; i++) {
+    const w = fallsWorld(-1 + hash2(i, 401.3) * 44, (hash2(i, 403.7) - 0.5) * 38);
+    const f = fallsField(w.x, w.z);
+    if (f.low < 0.06 || f.low > 0.95 || f.cliff > 0 || f.dPool < 1.2) continue;
+    if (f.ramp > 0.02 && Math.abs(f.c + 10.2) < 3.0) continue;           // the gully path
+    const y = gorgeHeightAt(w.x, w.z);
+    const e = 0.3, gx = gorgeHeightAt(w.x + e, w.z) - gorgeHeightAt(w.x - e, w.z), gz = gorgeHeightAt(w.x, w.z + e) - gorgeHeightAt(w.x, w.z - e);
+    const slope = Math.hypot(gx, gz) / (2 * e);
+    if (slope > 1.6) continue;                                            // ledges and the less sheer pitches
+    if (y - fallsLevel(w.x, w.z) < 0.5) continue;                         // above the splash line
+    const s = 0.45 + hash2(i, 405.1) * 0.75;
+    p.set(w.x, y - 0.12 - 0.08 * slope, w.z);
+    // lean the crown halfway toward the slope normal so fronds hang off the wall rather than spear into it
+    const nrm = new Vector3(-gx / (2 * e), 1, -gz / (2 * e)).normalize();
+    const up = new Vector3(0, 1, 0).lerp(nrm, 0.5).normalize();
+    q.setFromUnitVectors(new Vector3(0, 1, 0), up).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 407.3) * Math.PI * 2));
+    sc.set(s, s * 0.9, s);
+    fernMats.push(new Matrix4().compose(p, q, sc));
+    placed++;
   }
   const fernMesh = new InstancedMesh(fernGeo, fernMat, fernMats.length);
   fernMats.forEach((m, i) => fernMesh.setMatrixAt(i, m));

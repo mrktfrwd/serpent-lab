@@ -52,11 +52,16 @@ export function gorgeHeightAt(x: number, z: number): number {
     const f = fallsField(x, z);
     const k = smoothstep(18, 23, z) * (1 - smoothstep(5, 9, f.d)) * (1 - smoothstep(0.88, 0.97, f.low)) * (1 - smoothstep(0.02, 0.25, f.ramp)) * (f.cliff > 0 ? 0 : 1);
     if (k > 0.001) {
-      const L = 1.05 + 0.25 * Math.sin(x * 0.21 + z * 0.17);
-      const u = y / L + 0.18 * Math.sin(x * 0.9 - z * 0.7) + 0.12 * Math.sin(x * 2.1 + z * 1.7);
+      // ledge height and edge wander vary over the wall (a constant 1.05 m step read as a ruled farm terrace on the
+      // long lower-reach banks): outcrop blocks, broken ledges, slumped stretches where the slope stays rough soil
+      const L = 1.05 + 0.25 * Math.sin(x * 0.21 + z * 0.17) + 0.16 * Math.sin(x * 0.083 - z * 0.121 + 1.3);   // (0.35 made 1.65 m risers: cut-off ledges)
+      const wob = 0.18 * Math.sin(x * 0.9 - z * 0.7) + 0.12 * Math.sin(x * 2.1 + z * 1.7) + 0.22 * Math.sin(x * 0.37 + z * 0.53 + 2.1) * Math.sin(x * 0.61 - z * 0.29);
+      const u = y / L + wob;
       const fl = Math.floor(u), t = u - fl;
-      const hT = (fl + smoothstep(0.30, 0.80, t)) * L - (0.18 * Math.sin(x * 0.9 - z * 0.7) + 0.12 * Math.sin(x * 2.1 + z * 1.7)) * L;
-      y += (hT - y) * k * 0.85;
+      const riser = 0.30 + 0.12 * Math.sin(fl * 2.7 + x * 0.3);
+      const hT = (fl + smoothstep(riser, riser + 0.42, t)) * L - wob * L;
+      const broken = 0.55 + 0.45 * smoothstep(-0.35, 0.35, Math.sin(x * 0.19 + z * 0.23 + 0.7) + 0.6 * Math.sin(x * 0.47 - z * 0.39));
+      y += (hT - y) * k * 0.85 * broken;
     }
   }
   return y;
