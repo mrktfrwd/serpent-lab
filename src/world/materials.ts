@@ -173,7 +173,7 @@ function inject(m: MeshStandardMaterial, body: string, key: string, vertExtra = 
           #endif
         }`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${COMMON_PARS}`)
+      .replace('#include <common>', `#include <common>\nuniform vec4 uWalker;\n${COMMON_PARS}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${body}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n        totalEmissiveRadiance += sw_emissive;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -625,7 +625,24 @@ export function floraMaterial(
         ? '0.46 + 0.18 * varN'
         : '0.76 + 0.14 * varN';
 
+  // walk mode: foliage right at the camera dissolves (screen-space dither, so it stays opaque & sorted) -- looking
+  // straight down or from a jump the fronds around your legs used to fill the whole view. Ground cover (litter, moss)
+  // stays: it IS the ground you are looking at.
+  const nearFade = (cutout === 'litter' || cutout === 'moss' || cutout === 'moss_cushion') ? '' : /* glsl */ `
+    if (uWalker.w > 0.5) {
+      float camD = length(vWPos - cameraPosition);
+      // reach grows for what lies BELOW the eye (looking down / mid-jump onto waist-high fronds): ~3 m straight down,
+      // ~1.6 m at eye level, so a level view keeps its foreground
+      float below = clamp((cameraPosition.y - vWPos.y) / max(camD, 1e-3), 0.0, 1.0);
+      below *= below;
+      float keep = smoothstep(mix(0.8, 2.0, below), mix(1.65, 3.1, below), camD);
+      // the dither pattern walks every frame, so the eye integrates a partly faded frond as translucent, not a screen door
+      vec2 dq = gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0);
+      float ign = fract(52.9829189 * fract(dot(dq, vec2(0.06711056, 0.00583715))));
+      if (keep < 0.999 && ign > keep) discard;
+    }`;
   return inject(m, /* glsl */ `
+    ${nearFade}
     ${cutCode}
     vec3 p = vWPos, n = normalize(vWNrm);
     float varN = sw_fbm(p.xz * 0.65 + p.y * 0.55);
@@ -640,5 +657,5 @@ export function floraMaterial(
     sw_specK = ${cutout === 'litter' ? '1.65' : (cutout === 'fern' || cutout === 'fern_dense') ? '0.52' : cutout === 'broadleaf' ? '0.42' : '0.28'};
     sw_diffK = 1.18;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, `sl-flora-v7-${cutout}-${tint.join('-')}`, swayVert);
+  `, `sl-flora-v10-${cutout}-${tint.join('-')}`, swayVert);
 }
