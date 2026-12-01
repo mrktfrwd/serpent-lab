@@ -314,7 +314,10 @@ void main(){
 
   vec3 V = normalize(uCamPos - vW);
   vec3 N = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
-  N = normalize(N + vec3(s2 - 0.5 + (thr - 0.5) * 0.6, 0.0, s3 - 0.5) * 0.38);
+  // glassy over the brink: the thread / clump relief only grows once the water is falling (the striped 'plank' seen
+  // from upstream at the lip, views 02 / 11, was that relief catching the sky at a grazing angle)
+  float relief = mix(0.06, 0.38, smoothstep(0.02, 0.32, ft));
+  N = normalize(N + vec3(s2 - 0.5 + (thr - 0.5) * 0.6, 0.0, s3 - 0.5) * relief);
   float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
   float F = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
   // glassy: the rock seen through a tea-amber film (tannin absorption over the film), sky in the Fresnel
@@ -328,7 +331,7 @@ void main(){
   float appr = 1.0 - smoothstep(-0.10, 0.06, vT);
   glass = mix(glass, min(glass, vec3(0.060, 0.042, 0.020) * (0.6 + 0.4 * uSunAmt)) , appr * 0.85);
   vec3 R = reflect(-V, N);
-  glass = mix(glass, sw_sky(vec3(R.x, max(R.y, 0.03), R.z)) * 0.55, clamp(F, 0.0, 0.6));
+  glass = mix(glass, sw_sky(vec3(R.x, max(R.y, 0.03), R.z)) * 0.55, clamp(F, 0.0, mix(0.28, 0.6, smoothstep(0.0, 0.3, ft))));
   // aerated white water, grey-white (never pure white): overcast wrap + sun break, rope threads and rolling clumps
   float wrap = clamp(dot(N, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
   vec3 white = vec3(0.50, 0.52, 0.47) * (0.48 + 0.30 * wrap * uSunAmt * uBreak);

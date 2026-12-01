@@ -259,11 +259,15 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
       float wallK = smoothstep(0.25, 0.7, steep) * smoothstep(17.0, 21.0, p.z) * (1.0 - smoothstep(0.96, 1.0, ff.z) * (1.0 - smoothstep(0.6, 0.85, steep)));
       if (wallK > 0.001) {
         float strata = sw_fbm(vec2(p.y * 2.3, (p.x + p.z) * 0.15));
-        float band = smoothstep(0.30, 0.70, fract(p.y * 0.9 + strata * 1.4 + sw_fbm(p.xz * 0.6) * 0.8));
-        float joint = smoothstep(0.86, 0.97, abs(sin((p.x * 0.74 - p.z * 0.67) * 4.3 + strata * 3.0)));
-        vec3 basalt = mix(vec3(0.030, 0.034, 0.036), vec3(0.088, 0.094, 0.092), band * 0.22 + mac * 0.55 + micro * 0.23) * sSt;
-        basalt *= 1.0 - joint * 0.55;
-        float ledge = smoothstep(0.35, 0.72, n.y) * smoothstep(0.38, 0.70, micro * 0.6 + band * 0.5);
+        // (pass 3) more warp, and the ledge moss below leans on it less: a fract() of height read as ruled contour
+        // stripes (alternating rock / moss every ~1.1 m) on the long east bank, view 13, even where the slope is smooth
+        float band = smoothstep(0.30, 0.70, fract(p.y * 0.9 + strata * 2.6 + sw_fbm(p.xz * 0.23) * 1.7 + sw_fbm(p.xz * 0.6) * 0.6));
+        // joints: warped and patchy (an even comb of dark verticals read as brickwork once the stripes were broken)
+        float joint = smoothstep(0.88, 0.97, abs(sin((p.x * 0.74 - p.z * 0.67) * 4.3 + strata * 3.0 + sw_fbm(p.xz * 0.35 + p.y * 0.2) * 4.0)))
+                    * smoothstep(0.35, 0.65, sw_fbm(p.xz * 0.21 + vec2(p.y * 0.3, 3.7)));
+        vec3 basalt = mix(vec3(0.030, 0.034, 0.036), vec3(0.088, 0.094, 0.092), band * 0.16 + mac * 0.58 + micro * 0.26) * sSt;
+        basalt *= 1.0 - joint * 0.40;
+        float ledge = smoothstep(0.35, 0.72, n.y) * smoothstep(0.38, 0.70, micro * 0.45 + mac * 0.38 + band * 0.2);
         basalt = mix(basalt, oliveMoss * 0.85, ledge * 0.75 * (1.0 - wet * 0.6));
         col = mix(col, basalt, wallK * (1.0 - sub));
         sw_nW = normalize(mix(sw_nW, nSt, wallK));
@@ -309,7 +313,7 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
       sw_specK *= mix(1.0, 0.30, sub);
       roughnessFactor = mix(roughnessFactor, 0.6, sub);
     }
-  `, 'sl-gorge-terrain-v22');
+  `, 'sl-gorge-terrain-v24');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */
@@ -465,16 +469,17 @@ export function fungiMaterial(): MeshStandardMaterial {
     float vAo = mix(0.40, 1.0, clamp(vVCol.r, 0.0, 1.0));
     float ring = sin(length(p.xz * 26.0) + sw_n2(p.xz * 8.0) * 3.4) * 0.5 + 0.5;
     float rim = smoothstep(0.28, 0.86, ring);
-    vec3 base = mix(vec3(0.28, 0.17, 0.09), vec3(0.78, 0.67, 0.47), rim) * (0.80 + 0.30 * max(0.0, n.y)) * vAo;
+    // pass 3: toned down (read as glowing cream discs in the shade): darker rims, weathered olive-ochre caps
+    vec3 base = mix(vec3(0.22, 0.14, 0.075), vec3(0.54, 0.45, 0.30), rim) * (0.78 + 0.22 * max(0.0, n.y)) * vAo;
     vec3 vd = normalize(cameraPosition - p);
-    float sss = pow(max(1e-4, dot(-vd, uSunDir)), 2.5) * 0.35 * uSunAmt;
+    float sss = pow(max(1e-4, dot(-vd, uSunDir)), 2.5) * 0.18 * uSunAmt;
     sw_emissive += base * vec3(0.55, 0.38, 0.18) * sss;
     diffuseColor.rgb = base;
-    roughnessFactor = 0.50;
-    sw_specK = 0.62;
-    sw_diffK = 1.16;
+    roughnessFactor = 0.62;
+    sw_specK = 0.38;
+    sw_diffK = 1.0;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, 'sl-shelf-fungi-v5');
+  `, 'sl-shelf-fungi-v6');
 }
 
 /** Prehistoric flora using botanical fern_atlas/fern_nor & moss_tuft textures + natural backlit subsurface transmission! */

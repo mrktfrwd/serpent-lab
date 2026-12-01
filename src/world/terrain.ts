@@ -60,7 +60,8 @@ export function gorgeHeightAt(x: number, z: number): number {
       const fl = Math.floor(u), t = u - fl;
       const riser = 0.30 + 0.12 * Math.sin(fl * 2.7 + x * 0.3);
       const hT = (fl + smoothstep(riser, riser + 0.42, t)) * L - wob * L;
-      const broken = 0.55 + 0.45 * smoothstep(-0.35, 0.35, Math.sin(x * 0.19 + z * 0.23 + 0.7) + 0.6 * Math.sin(x * 0.47 - z * 0.39));
+      // pass 3: wider spread (0.25..1, three scales) - long stretches of the east bank still read as even steps
+      const broken = 0.25 + 0.75 * smoothstep(-0.45, 0.45, Math.sin(x * 0.19 + z * 0.23 + 0.7) + 0.6 * Math.sin(x * 0.47 - z * 0.39) + 0.5 * Math.sin(x * 0.071 + z * 0.093 + 2.4));
       y += (hT - y) * k * 0.85 * broken;
     }
   }

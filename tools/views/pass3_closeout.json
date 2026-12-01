@@ -1,0 +1,94 @@
+[
+ {
+  "name": "02_i1_brink",
+  "preset": "I1_brink"
+ },
+ {
+  "name": "04_orbit_downstream",
+  "cam": {
+   "target": [
+    -14,
+    -5,
+    36
+   ],
+   "yaw": -0.75,
+   "pitch": 0.25,
+   "dist": 12,
+   "fov": 55
+  }
+ },
+ {
+  "name": "04b_orbit_downstream_clay",
+  "cam": {
+   "target": [
+    -14,
+    -5,
+    36
+   ],
+   "yaw": -0.75,
+   "pitch": 0.25,
+   "dist": 12,
+   "fov": 55
+  },
+  "shade": "clay",
+  "water": false
+ },
+ {
+  "name": "11_walk_lip_edge",
+  "walk": {
+   "x": -4.5,
+   "z": 26.5,
+   "yaw": -2.6,
+   "pitch": -0.35,
+   "fov": 58
+  }
+ },
+ {
+  "name": "13_orbit_east_bank_lower",
+  "cam": {
+   "target": [
+    -9,
+    -3.5,
+    43
+   ],
+   "yaw": -1.9,
+   "pitch": 0.12,
+   "dist": 12,
+   "fov": 55
+  }
+ },
+ {
+  "name": "13b_orbit_east_bank_lower_clay",
+  "cam": {
+   "target": [
+    -9,
+    -3.5,
+    43
+   ],
+   "yaw": -1.9,
+   "pitch": 0.12,
+   "dist": 12,
+   "fov": 55
+  },
+  "shade": "clay",
+  "water": false
+ },
+ {
+  "name": "f1_understory_logs",
+  "preset": "F1_understory"
+ },
+ {
+  "name": "k_top",
+  "cam": {
+   "target": [
+    -80,
+    -5.5,
+    57.5
+   ],
+   "yaw": 1.95,
+   "pitch": 1.25,
+   "dist": 20,
+   "fov": 50
+  }
+ }
+]

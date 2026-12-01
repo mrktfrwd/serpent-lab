@@ -1,0 +1,76 @@
+[
+ {
+  "name": "k_overview",
+  "cam": {
+   "target": [
+    -84,
+    -5.5,
+    58
+   ],
+   "yaw": 1.86,
+   "pitch": 0.5,
+   "dist": 24,
+   "fov": 55
+  }
+ },
+ {
+  "name": "k_overview_clay",
+  "cam": {
+   "target": [
+    -84,
+    -5.5,
+    58
+   ],
+   "yaw": 1.86,
+   "pitch": 0.5,
+   "dist": 24,
+   "fov": 55
+  },
+  "shade": "clay",
+  "water": false
+ },
+ {
+  "name": "k_walk_valley_entry",
+  "walk": {
+   "x": -66,
+   "z": 55,
+   "yaw": 1.5,
+   "pitch": -0.05,
+   "fov": 58
+  }
+ },
+ {
+  "name": "k_walk_island",
+  "walk": {
+   "x": -80,
+   "z": 57.5,
+   "yaw": -1.28,
+   "pitch": -0.05,
+   "fov": 58
+  }
+ },
+ {
+  "name": "k_walk_bar_downstream",
+  "walk": {
+   "x": -96,
+   "z": 58,
+   "yaw": 1.77,
+   "pitch": -0.05,
+   "fov": 58
+  }
+ },
+ {
+  "name": "k_far_end",
+  "cam": {
+   "target": [
+    -108,
+    -5.0,
+    60
+   ],
+   "yaw": 1.75,
+   "pitch": 0.12,
+   "dist": 10,
+   "fov": 60
+  }
+ }
+]
