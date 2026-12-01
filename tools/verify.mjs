@@ -500,6 +500,23 @@ check('falls/walk down the gully path to the pool shore (> 3.5 m drop, dry)', fl
 check('falls/walk back up the gully onto the upper bank', fl.up.feet[1] > fl.F.upLevel + 0.5, fl.up);
 check('falls/wade into the plunge pool from the shore', fl.wade.depth > 0.3, fl.wade);
 
+// ---- walk feel (pass 3): the eye rides a spring over steps / risers / landings; no snapped camera frames
+const feel = await page.evaluate(() => {
+  const L = window.__lab, F = L.falls(), H = 1 / 60;
+  const tr = (at, inp, sec) => { L.scenario('bough_coil', false); L.walk(true, at); L.walkInput({ yaw: at.yaw, pitch: 0 }); L.walkTrace(0.4); L.walkInput(inp); return L.walkTrace(sec); };
+  const m = (t) => { let dy = 0, ay = 0; const e = t.eye;
+    for (let i = 1; i < e.length; i++) dy = Math.max(dy, Math.abs(e[i][1] - e[i - 1][1]));
+    for (let i = 2; i < e.length; i++) ay = Math.max(ay, Math.abs(e[i][1] - 2 * e[i - 1][1] + e[i - 2][1]) / (H * H));
+    return { maxDyFrame: +dy.toFixed(4), accYMax: +ay.toFixed(2), fovMax: +Math.max(...t.fov).toFixed(1) }; };
+  const gully = m(tr({ x: F.rampTop[0], z: F.rampTop[1], yaw: F.downYaw }, { f: 1 }, 6));
+  const wade = m(tr({ x: -6.5, z: -6, yaw: -Math.PI / 2 }, { f: 1 }, 5));
+  const run = m(tr({ x: -16, z: -20, yaw: Math.PI * 0.85 }, { f: 1, run: true }, 2.5));
+  L.walk(false);
+  return { gully, wade, run };
+});
+check('walk/feel: no snapped eye on the gully steps or wading (accel < 15 m/s2, < 3 cm / frame), run FOV kick 3-7 deg',
+  [feel.gully, feel.wade].every((r) => r.accYMax < 15 && r.maxDyFrame < 0.03) && feel.run.fovMax > 61 && feel.run.fovMax < 65.5, feel);
+
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 
 await browser.close();

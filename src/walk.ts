@@ -52,6 +52,7 @@ const MAP = { x0: -112, x1: 31, z0: -34, z1: 84 };
 const inBounds = (x: number, z: number) =>
   (x >= BOUNDS.x0 && x <= BOUNDS.x1 && z >= BOUNDS.z0 && z <= BOUNDS.z1) || fallsWalkable(x, z);
 
+const smooth = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 const _a = new Vector3(), _b = new Vector3(), _c = new Vector3(), _d = new Vector3();
 const _seg = new Line3();
 const _t1 = new Vector3(), _t2 = new Vector3();
@@ -74,7 +75,22 @@ export class Walker {
   vy = 0;
   swimming = false;
   private jumpQ = false;
-  private landDip = 0;
+  /** landing dip: a damped spring kicked by the impact (m, m/s) */
+  private dip = 0;
+  private dipV = 0;
+  /** smoothed camera: eye height spring (m, m/s), view yaw / pitch (mouse-look smoothing), roll, run FOV kick */
+  private eyeY = 0;
+  private eyeV = 0;
+  private viewYaw = 0;
+  private viewPitch = 0;
+  private roll = 0;
+  private fovKick = 0;
+  /** 0..1 eased swimming (gait sway hands over to the stroke heave without a jump) */
+  private swimK = 0;
+  private eyeFloor = -99;
+  /** S-curve acceleration: the drive velocity eases toward the input, the body eases toward the drive */
+  private readonly drive = new Vector3();
+  private grade = 0;
   /** 0..1 head under the surface (Q in water deeper than ~0.45 m) */
   duck = 0;
   /** seconds since the head came up out of the water (lens droplets) */
@@ -129,7 +145,9 @@ export class Walker {
     this.feet.y = this.support(this.feet.x, this.feet.z);
     this.yaw = yaw; this.pitch = pitch;
     this.vel.set(0, 0, 0);
-    this.vy = 0; this.air = false; this.landDip = 0;
+    this.vy = 0; this.air = false; this.dip = 0; this.dipV = 0; this.drive.set(0, 0, 0); this.grade = 0;
+    this.viewYaw = yaw; this.viewPitch = pitch; this.roll = 0; this.fovKick = 0;
+    this.eyeY = this.feet.y + EYE; this.eyeV = 0;
     this.pushOut();
     this.updateEye(0);
   }
@@ -237,13 +255,20 @@ export class Walker {
       // uphill is slower, a gentle downhill a little quicker; dense ferns hold you back a little
       const hx = this.feet.x + mx / Math.max(ml, 1) * 0.5, hz = this.feet.z + mz / Math.max(ml, 1) * 0.5;
       const grade = (this.w.gorge.heightAt(hx, hz) - this.w.gorge.heightAt(this.feet.x, this.feet.z)) / 0.5;
-      top *= clamp(1 - grade * 0.55, 0.6, 1.12);
+      this.grade += (grade - this.grade) * Math.min(1, dt * 5);           // filtered: no speed flicker over bumps
+      // uphill: slower and shorter strides; downhill: a little quicker until it gets steep, then you brake
+      const g = this.grade;
+      top *= g > 0 ? clamp(1 - g * 0.6, 0.55, 1) : clamp(1 - g * 0.35 - Math.max(0, -g - 0.45) * 0.9, 0.7, 1.1);
       if (this.w.flora) top *= 1 - 0.2 * this.w.flora(this.feet.x, this.feet.z);
     }
     // human acceleration: ~0.35 s to walking pace, a bit quicker to stop; little control in the air; water is sluggish
-    const acc = this.air ? 1.2 : this.swimming ? 2.2 : ml > 0.01 ? 6 : 9;
-    this.vel.x += (mx * top - this.vel.x) * Math.min(1, dt * acc);
-    this.vel.z += (mz * top - this.vel.z) * Math.min(1, dt * acc);
+    // two cascaded easings (an S-curve): no instant kick of acceleration at the first or last frame of a key press
+    const acc = (this.air ? 1.2 : this.swimming ? 2.2 : ml > 0.01 ? 6 : 9) * 2.0;   // x2: same distance-to-pace lag as the old single easing
+    const ka = Math.min(1, dt * acc);
+    this.drive.x += (mx * top - this.drive.x) * ka;
+    this.drive.z += (mz * top - this.drive.z) * ka;
+    this.vel.x += (this.drive.x - this.vel.x) * ka;
+    this.vel.z += (this.drive.z - this.vel.z) * ka;
 
     // move in sub-steps (never more than 10 cm, so thin trunks and boulder edges are not tunnelled)
     const dist = Math.hypot(this.vel.x, this.vel.z) * dt;
@@ -273,7 +298,7 @@ export class Walker {
       if (this.feet.y <= sy) {
         const impact = -this.vy;
         this.feet.y = sy; this.vy = 0; this.air = false;
-        this.landDip = Math.min(0.09, Math.max(0, impact - 1) * 0.022);
+        this.dipV -= Math.min(0.9, Math.max(0, impact - 0.8) * 0.3);   // knees take the landing: a ~3-5 cm dip, sprung back
         const into = wy0 - this.feet.y > 0.04;
         this.w.step?.(this.feet.x, this.feet.y, this.feet.z, into ? 'water' : this.surfaceAt(this.feet.x, this.feet.z), clamp(0.4 + impact * 0.15, 0.4, 1));
         if (into) this.w.stamp(this.feet.x, this.feet.z, 0.6 + impact * 0.12, 0.6 + Math.min(0.5, impact * 0.08), this.depth, true);
@@ -285,8 +310,11 @@ export class Walker {
 
     // gait: ~1.8 strides / s walking, footfall water rings when wading
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    this.stepPh += dt * (1.1 + 0.75 * sp) * Math.PI * 2 * (sp > 0.08 ? 1 : 0);
-    this.bob += ((sp > 0.08 ? 1 : 0) - this.bob) * Math.min(1, dt * 4);
+    // cadence ~1.85 steps / s walking, ~2.9 running (a footfall every PI of phase), slower when wading; the phase
+    // eases out as you stop rather than freezing mid-stride
+    const wadeK = 1 - 0.35 * clamp(this.depth / MAX_WADE, 0, 1);
+    this.stepPh += dt * Math.PI * (1.05 + 0.55 * sp) * wadeK * smooth(0.02, 0.3, sp);
+    this.bob = smooth(0.05, 0.9, sp);
     if (sp > 0.15 && !this.air && this.stepPh - this.lastStep > Math.PI) {
       this.lastStep = this.stepPh;
       const surf = this.depth > 0.04 ? 'water' : this.surfaceAt(this.feet.x, this.feet.z);
@@ -397,18 +425,43 @@ export class Walker {
     this.duck += ((this.input.duck && canDuck ? 1 : 0) - this.duck) * Math.min(1, dt * 2.6);
     const h0 = EYE - (EYE - EYE_CROUCH) * this.crouch;
     const h = h0 + (0.3 - h0) * this.duck;
-    // eye stabilised: ~1 cm vertical at each footfall, ~0.6 cm side to side per stride; swimming: a slow ~3 cm
-    // breaststroke heave instead; a landing dips the eye and springs back
+    // eye stabilised: a smooth ~1 cm dip at each footfall (lowest at heel strike, ~2 cm running), the head over the
+    // planted foot side to side; wading: slower, wider sway and a little roll as the legs push through water;
+    // swimming: a slow ~3 cm breaststroke heave instead. The eye height rides a critically damped spring over the
+    // feet, so steps, terrace risers and landings are eased instead of snapped.
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    const runK = clamp((sp - SPEED_WALK) / (SPEED_RUN - SPEED_WALK), 0, 1);
+    const wadeK = clamp(this.depth / MAX_WADE, 0, 1);
     const b = this.bob * (1 - 0.6 * this.crouch) * this.settings.bob;
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
-    this.landDip *= Math.exp(-dt * 7);
-    const heave = this.swimming ? Math.sin(this.stepPh * 0.5) * 0.03 * (0.3 + 0.7 * this.bob) * this.settings.bob : 0;
-    const sway = this.swimming ? 0 : 1;
+    this.swimK += ((this.swimming ? 1 : 0) - this.swimK) * Math.min(1, dt * 3);
+    const land = 1 - this.swimK;
+    const cph = Math.cos(this.stepPh);
+    const vBob = -(0.5 + 0.5 * Math.cos(2 * this.stepPh)) * (0.010 + 0.012 * runK) * (1 - 0.4 * wadeK) * b * land;
+    const side = cph * (0.006 + 0.003 * runK + 0.012 * wadeK) * b * land;
+    const heave = this.swimK * Math.sin(this.stepPh * 0.5) * 0.03 * (0.3 + 0.7 * smooth(0.05, 0.9, sp)) * this.settings.bob;
+    // landing dip spring (w 11, zeta 0.75)
+    { const w = 11; const a = -w * w * this.dip - 2 * 0.75 * w * this.dipV; this.dipV += a * dt; this.dip += this.dipV * dt; this.dip = clamp(this.dip, -0.12, 0.04); }
+    // eye height spring: stiff in the air (tracks the jump arc), softer on the ground, softest afloat
+    const target = this.feet.y + h;
+    const w = this.air ? 30 : 19 - 10 * this.swimK;
+    const nSub = Math.max(1, Math.ceil(dt * w / 0.25)), hdt = dt / nSub;
+    for (let i = 0; i < nSub; i++) { const a = w * w * (target - this.eyeY) - 2 * w * this.eyeV; this.eyeV += a * hdt; this.eyeY += this.eyeV * hdt; }
+    if (Math.abs(this.eyeY - target) > 0.22) { this.eyeY = target + Math.sign(this.eyeY - target) * 0.22; }
     this.eye.set(
-      this.feet.x + rx * Math.sin(this.stepPh * 0.5) * 0.006 * b * sway,
-      this.feet.y + h - Math.abs(Math.cos(this.stepPh * 0.5)) * 0.011 * b * sway + heave - this.landDip,
-      this.feet.z + rz * Math.sin(this.stepPh * 0.5) * 0.006 * b * sway,
+      this.feet.x + rx * side,
+      this.eyeY + vBob + heave + this.dip,
+      this.feet.z + rz * side,
     );
+    // view: mouse-look smoothing (~14 ms: packet jitter out, no felt lag), roll from stride / wading sway and a
+    // touch of lean into a strafe, FOV opens ~5 deg at a full run
+    const kv = 1 - Math.exp(-dt / 0.014);
+    if (Math.abs(this.yaw - this.viewYaw) > 0.6) this.viewYaw = this.yaw; else this.viewYaw += (this.yaw - this.viewYaw) * kv;
+    if (Math.abs(this.pitch - this.viewPitch) > 0.6) this.viewPitch = this.pitch; else this.viewPitch += (this.pitch - this.viewPitch) * kv;
+    const strafe = (this.vel.x * rx + this.vel.z * rz) / SPEED_RUN;
+    const rollT = (cph * (0.0035 + 0.003 * runK + 0.010 * wadeK) * b * land - strafe * 0.02) * this.settings.bob;
+    this.roll += (rollT - this.roll) * Math.min(1, dt * 8);
+    this.fovKick += ((this.air ? this.fovKick : 5 * runK * (1 - wadeK)) - this.fovKick) * Math.min(1, dt * 3.5);
     // the eye passes the surface quickly (a head never hovers in the meniscus) and stays 5 cm clear of it otherwise
     const wy = this.w.waterY(this.eye.x, this.eye.z);
     const wantUnder = this.duck > 0.5;
@@ -416,14 +469,20 @@ export class Walker {
     const wasUnder = this.underwater;
     this.underwater = this.eye.y < wy;
     if (wasUnder && !this.underwater) this.sinceSurface = 0; else this.sinceSurface += dt;
-    const gy = this.ground(this.eye.x, this.eye.z) + 0.3;
-    if (this.eye.y < gy) this.eye.y = gy;
+    // keep the eye >= 0.3 m over the ground under it, eased (a bank lip passing under a swaying head was a 2 cm
+    // one-frame pop); never closer than 0.12 m
+    const g = this.ground(this.eye.x, this.eye.z);
+    this.eyeFloor += (g + 0.3 - this.eyeFloor) * (Math.abs(g + 0.3 - this.eyeFloor) > 0.5 ? 1 : Math.min(1, dt * 12));
+    const floor = Math.max(this.eyeFloor, g + 0.12);
+    if (this.eye.y < floor) { this.eyeY += floor - this.eye.y; this.eyeV = Math.max(this.eyeV, 0); this.eye.y = floor; }
   }
 
+  /** what the camera uses: eye, view yaw / pitch / roll (rad) and field of view (deg) */
+  view() { return { eye: this.eye, yaw: this.viewYaw, pitch: this.viewPitch, roll: this.roll, fov: this.fov + this.fovKick }; }
   /** forward look direction */
   dir(out: Vector3) {
-    const cp = Math.cos(this.pitch);
-    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+    const cp = Math.cos(this.viewPitch);
+    return out.set(-Math.sin(this.viewYaw) * cp, Math.sin(this.viewPitch), -Math.cos(this.viewYaw) * cp);
   }
 
   /** Autofocus: distance along the centre ray to the gorge or a creature (smoothed by the caller). */

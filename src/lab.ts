@@ -544,7 +544,9 @@ function drawFrame(dt: number) {
     camera.position.copy(walker.eye);
     camFocus.copy(walker.eye).addScaledVector(_c3.set(_wDir.x, 0, _wDir.z).normalize(), 10);   // shadow frustum centred ahead
     camera.lookAt(_c3.copy(walker.eye).add(_wDir));
-    camera.fov = walker.fov;
+    const wv = walker.view();
+    if (wv.roll) camera.rotateZ(wv.roll);                            // stride / wading sway roll, strafe lean
+    camera.fov = wv.fov;                                             // + run FOV kick
     camera.updateProjectionMatrix();
     // lens autofocus on what you look at (measured every 3rd frame, eased like a lens hunting)
     if ((walkFocusN++ % 3) === 0) walkFocusTarget = walker.measureFocus();
@@ -1114,6 +1116,21 @@ const labApi = {
     return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth, swamSec: +(swam / 60).toFixed(2), minEyeWater, maxFeetY };
   },
   walkState() { return walker.state(); },
+  /** pass 3 (walk feel probe): step sim + walker at 60 Hz without rendering and record the camera every frame at full
+   *  precision; look = mouse px per frame (cycled), applied through the same path as pointer-lock mousemove */
+  walkTrace(sec: number, look?: number[]) {
+    const n = Math.max(1, Math.round(sec * 60));
+    const out = { eye: [] as number[][], yaw: [] as number[], pitch: [] as number[], roll: [] as number[], fov: [] as number[], feetY: [] as number[], air: [] as boolean[] };
+    for (let i = 0; i < n; i++) {
+      if (look) { const d = look[i % look.length]; if (d) walker.look(d, 0); }
+      stepSim(1 / 60, false);
+      walker.update(1 / 60);
+      const v = walker.view();
+      out.eye.push([v.eye.x, v.eye.y, v.eye.z]); out.yaw.push(v.yaw); out.pitch.push(v.pitch); out.roll.push(v.roll); out.fov.push(v.fov);
+      out.feetY.push(walker.feet.y); out.air.push(walker.air);
+    }
+    return out;
+  },
   understory() { return gorge.root.userData.understory; },
   /** review: show / hide every object with this name in any scene */
   setVisible(name: string, on: boolean) { let n = 0; for (const sc of [world, water, fx]) sc.traverse((o) => { if (o.name === name) { o.visible = on; n++; } }); drawFrame(1 / 60); return n; },
