@@ -131,7 +131,12 @@ export class FreeRoam {
   constructor(private readonly serpent: Titanoboa, private readonly prey: DyrosauridPrey, private readonly ph: Phenacodus,
     private readonly bird: RiverBird, private readonly groundY: (x: number, z: number) => number,
     private readonly surfaceY: (x: number, z: number) => number = groundY) {
-    this.loop = new Loop([...PHEN_BOLT, ...PHEN_RETURN.slice(1, -1)]);
+    // both strands cross the deadfall's west end in free roam (obstacle <= 0.17 m there), not its middle / root end:
+    // fleeing from rest or wheeling off the line it met the 0.4-0.5 m log or the 0.8-1.4 m root plate east of it at a
+    // trot (brisket -0.06 .. -0.15). The stock bolt scenario keeps its bound over the middle.
+    const bolt = PHEN_BOLT.flatMap(([x, z]): [number, number][] => (x === -8.95 && z === 0.4) ? [[-9.3, 0.7], [-9.95, -0.5]] : (x === -9.45 && z === -2.0) ? [[-9.75, -2.0]] : [[x, z]]);
+    const ret = PHEN_RETURN.flatMap(([x, z]): [number, number][] => (x === -10.05 && z === -1.8) ? [[-10.15, -1.8], [-10.25, -0.5]] : (x === -9.6 && z === 0.7) ? [[-9.75, 0.95]] : [[x, z]]);
+    this.loop = new Loop([...bolt, ...ret.slice(1, -1)]);
   }
 
   private log(who: string, what: string) {
@@ -139,6 +144,26 @@ export class FreeRoam {
     if (this.events.length > 60) this.events.shift();
     const k = `${who}.${what}`;
     this.counts[k] = (this.counts[k] ?? 0) + 1;
+  }
+
+  /**
+   * Every rock / log proud of the terrain in the snake's arena as a keep-out circle (scanned once): the head rode up
+   * the small river boulders and slid off their edges (0.19-0.24 m in a frame); the slither driver's own rise test only
+   * looks at > 0.55 m steps. Not near a tour waypoint or the ambush lie (the snake must still reach those).
+   */
+  private rockCache: KeepOut[] | null = null;
+  private rocks(): KeepOut[] {
+    if (this.rockCache) return this.rockCache;
+    const out: KeepOut[] = [...SNAKE_ROCKS], tour = this.serpent.slither.tour;
+    for (let x = ARENA.x0; x <= ARENA.x1; x += 0.5) {
+      for (let z = ARENA.z0; z <= ARENA.z1; z += 0.5) {
+        if (this.surfaceY(x, z) - this.groundY(x, z) < 0.25) continue;
+        if (tour.some((w) => Math.hypot(w.x - x, w.z - z) < 1.2) || Math.hypot(SNAKE_AMBUSH.x - x, SNAKE_AMBUSH.z - z) < 1.2) continue;
+        if (out.some((o) => Math.hypot(o.x - x, o.z - z) < o.r)) continue;
+        out.push({ x, z, r: 0.3 });
+      }
+    }
+    return (this.rockCache = out);
   }
 
   /** Put everyone in their opening places (the snake must already be in root_slalom). */
@@ -149,7 +174,7 @@ export class FreeRoam {
     this.rnd = mulberry(7);
     this.serpent.roamPrey = true;
     this.serpent.slither.dynKeepOut.length = 0;
-    this.serpent.slither.dynKeepOut.push(...this.dyn, ...SNAKE_ROCKS);
+    this.serpent.slither.dynKeepOut.push(...this.dyn, ...this.rocks());
     this.serpent.slither.speedScale = 1;
     this.snake = 'roam'; this.sT = 0; this.sCool = 6; this.snakeTarget = '';
     // croc on its basking spot
@@ -307,7 +332,7 @@ export class FreeRoam {
       b.mode = moveMode;
       if (near(CROC_LURK.x, CROC_LURK.z, 0.8)) b.goal = null; else goal(CROC_LURK.x, CROC_LURK.z);
       const phenAtWater = this.phen !== 'flee' && Math.hypot(this.ph.root.x - PHEN_DRINK.x, this.ph.root.z - PHEN_DRINK.z) < 3;
-      if (this.cT > 2 && dPhen < 5.8 && phenAtWater) go('lunge');
+      if (this.cT > 2 && dPhen < 6.5 && phenAtWater) go('lunge');
       else if (this.cT > 2 && w && w.depth > 0.3 && dWalk < 5) { go('lunge'); this.log('croc', 'lunge:walker'); }
       else if (this.cT > 35) go('return');
     } else if (this.croc === 'lunge') {
@@ -325,7 +350,8 @@ export class FreeRoam {
       L = reach;
       if (this.cT === dt) this.flush('lunge');
       // it stays in swimming water (onto the shelving bank its head went into the slope)
-      if (this.cT > 2.4 || (snoutDepth < 0.45 && this.cT > 0.3) || (L < 0.3 && this.cT > 0.3)) go('return');
+      // (nor toward the left-bank boulder shelf west of x -1.6: it coasted onto it and turned its head into a rock)
+      if (this.cT > 2.4 || (snoutDepth < 0.45 && this.cT > 0.3) || (L < 0.3 && this.cT > 0.3) || b.neck.x < -1.6) go('return');
     } else if (this.croc === 'return') {
       b.mode = moveMode;
       // brakes out of the lunge (limbs spread) before it turns for home
@@ -349,6 +375,14 @@ export class FreeRoam {
       const rise = Math.max(this.surfaceY(b.neck.x + fx * 0.5, b.neck.z + fz * 0.5), this.surfaceY(b.neck.x + fx * 0.9, b.neck.z + fz * 0.9),
         this.surfaceY(hd.x, hd.z)) - g0;
       if (rise > 0.12) { const cx = riverCenterX(b.neck.z); b.goal.set(cx, 0, b.neck.z + fz * 1.5); }
+    }
+    // swimming or walking it keeps its head off the boulders: one within half a metre of the head turns it straight away
+    // (swimming home from a timed-out return it ran its head 0.46 m into a mid-river rock)
+    if (b.goal && this.croc !== 'bask') {
+      for (const o of this.rocks()) {
+        const dx = hd.x - o.x, dz = hd.z - o.z, d = Math.hypot(dx, dz);
+        if (d < o.r + 0.5) { b.goal.set(b.neck.x + dx / Math.max(1e-3, d) * 1.5, 0, b.neck.z + dz / Math.max(1e-3, d) * 1.5); break; }
+      }
     }
     if (blocked && b.goal && this.croc !== 'bask') b.goal = null;
   }
@@ -509,6 +543,7 @@ export class FreeRoam {
 
   state() {
     return {
+      rocks: this.rockCache?.length ?? 0,
       enabled: this.enabled, t: +this.time.toFixed(2), snake: this.snake, snakeTarget: this.snakeTarget, snakeStill: this.snakeStill, croc: this.croc, phen: this.phen,
       birdAlarm: +this.birdAlarm.toFixed(2), counts: { ...this.counts }, events: this.events.slice(-12),
     };

@@ -55,7 +55,8 @@ export class SlitherDriver {
   private waveT = 0;
   private dwell = 0;
   private tourIdx = 0;
-  private tour: Vector3[] = [];
+  /** tour waypoints (read by free roam to keep its rock keep-outs off them) */
+  tour: Vector3[] = [];
   private readonly ray = new Ray(new Vector3(), new Vector3(0, -1, 0));
   private readonly _p = new Vector3();
   private readonly _q = new Vector3();
