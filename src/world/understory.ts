@@ -20,7 +20,6 @@ import { floraMaterial } from './materials';
 import { riverPerpDist } from '../water/river';
 import { distToAnyTrail } from './trails';
 import { fallsField, fallsLevel, inFallsClearing, RAMP } from '../water/falls_field';
-import { BASK_LOG } from './lower_reach';
 
 export interface UnderstoryCtx {
   root: Group;
@@ -351,23 +350,19 @@ export function buildUnderstory(c: UnderstoryCtx) {
     if (spots.some(([a, b]) => Math.hypot(a - x, b - z) < 7)) continue;
     spots.push([x, z]);
   }
-  // the lower-reach basking log (frame G1): half-sunk at the point-bar waterline, always the LAST spot
-  spots.push([BASK_LOG.x, BASK_LOG.z]);
   const logInst: Matrix4[] = [];
   const logSpots: { x: number; z: number; yaw: number; len: number; top: number; ground: number }[] = [];
   spots.forEach(([x, z], k) => {
-    const sc = k === spots.length - 1 ? 1.0 : 0.64 + hash2(k, 611.3) * 0.16;   // above a step, within a jump (the basking log: a big one)
+    const sc = 0.64 + hash2(k, 611.3) * 0.16;           // above a step, within a jump: you hop up onto it
     // lie roughly across the slope (logs roll to rest along the contour), resting on both ends
     const e = 0.4;
     const gx = heightAt(x + e, z) - heightAt(x - e, z), gz = heightAt(x, z + e) - heightAt(x, z - e);
-    // (the basking log, last: it runs from the bar down into the river, like G1)
-    const bask = k === spots.length - 1;
-    const yaw = bask ? BASK_LOG.yaw : Math.atan2(gx, gz) + Math.PI / 2 + (hash2(k, 613.7) - 0.5) * 0.7;
+    const yaw = Math.atan2(gx, gz) + Math.PI / 2 + (hash2(k, 613.7) - 0.5) * 0.7;
     const half = logLen * sc * 0.5;
     const dx = Math.cos(yaw), dz = -Math.sin(yaw);
     const ya = heightAt(x - dx * half, z - dz * half), yb = heightAt(x + dx * half, z + dz * half);
     const pitch = Math.atan2(yb - ya, half * 2);
-    const yc = Math.min((ya + yb) / 2, heightAt(x, z)) + logR * sc * (bask ? 0.6 : 0.15);
+    const yc = Math.min((ya + yb) / 2, heightAt(x, z)) + logR * sc * 0.15;
     q.setFromAxisAngle(up, yaw + (axisX ? 0 : -Math.PI / 2));
     qb.setFromAxisAngle(new Vector3(0, 0, 1), axisX ? pitch : 0);
     q.multiply(qb);

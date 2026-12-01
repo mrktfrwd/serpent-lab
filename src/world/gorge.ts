@@ -18,7 +18,6 @@ import {
 import { riverCenterX, riverPerpDist, RIVER_HALF_WIDTH } from '../water/river';
 import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
 import { buildUnderstory, frond } from './understory';
-import { buildLowerReach, type LowerReach } from './lower_reach';
 import { gorgeHeightAt } from './terrain';
 import { fallsField, fallsLevel, fallsWorld, inFallsClearing, pointBar, POOL_W } from '../water/falls_field';
 const POOL_RIM_C = POOL_W - 2.5;
@@ -29,8 +28,6 @@ export interface SpineNode { p: Vector3; r: number }
 export interface CypressPath { trunk: SpineNode[]; bough: SpineNode[] }
 
 export interface GorgeArena {
-  /** lower-reach point bar life (turtles, dragonflies): call update every frame */
-  lowerReach: LowerReach;
   root: Group;
   motes: Points;
   bvh: MeshBVH;
@@ -1119,7 +1116,6 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   root.add(bgTrunks, bgCanopies);
 
   let floraDensity = (_x: number, _z: number) => 0;
-  let lowerReach: LowerReach | undefined;
   // 8e. Forest-floor understory: ground ferns, aroids, understory palms, deadfall (understory.ts)
   {
     const trunks: { x: number; z: number; r: number }[] = [];
@@ -1135,10 +1131,6 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     });
     root.userData.understory = { ferns: st.ferns, aroids: st.aroids, palms: st.palms, logs: st.logs, logSpots: st.logSpots };
     floraDensity = st.density;
-    // 8e'. Lower reach point bar (G1): basking Carbonemys on the half-sunk log + one on the sand, dragonflies
-    lowerReach = buildLowerReach({ heightAt: gorgeHeightAt, collide: collideParts, log: st.logSpots[st.logSpots.length - 1] });
-    root.add(lowerReach.root);
-    root.userData.lowerReach = lowerReach;
   }
 
   // 8f. Downstream ledge falls: columnar basalt face round the plunge pool + lip blocks (falls.ts)
@@ -1167,6 +1159,5 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     boughMid,
     mudClearing: new Vector3(-6.4, gorgeHeightAt(-6.4, 4.2), 4.2),
     floraDensity,
-    lowerReach: lowerReach!,
   };
 }
