@@ -343,7 +343,9 @@ export class Titanoboa {
   jawOverride = 0;
   lurePos = new Vector3(-2.5, 0.2, 5.2);
   lureManual = false;
-  private slither: SlitherDriver;
+  /** free roam (root_slalom with every animal out): the croc hull is solid to the body */
+  roamPrey = false;
+  readonly slither: SlitherDriver;
   private swimBlend = new Float32Array(60);
   private headSpeedSmooth = 0;
   private tonguePhase = 0;
@@ -1849,7 +1851,8 @@ export class Titanoboa {
       }
     };
 
-    const preyActive = (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && this.time >= this.huntStrikeT + 1.0)) && this.prey !== null;
+    const preyActive = (this.scenario === 'prey_constriction' || (this.scenario === 'ambush_hunt' && this.time >= this.huntStrikeT + 1.0)
+      || (this.scenario === 'root_slalom' && this.roamPrey && !!this.prey?.root.visible)) && this.prey !== null;
 
     for (let i = 0; i < N; i++) {
       this.contact[i] = 0;
@@ -2425,6 +2428,6 @@ export class Titanoboa {
     (this.spineLineGeo.getAttribute('position') as BufferAttribute).needsUpdate = true;
     (this.vecLineGeo.getAttribute('position') as BufferAttribute).needsUpdate = true;
     this.lureRing.position.copy(this.lurePos);
-    this.lureRing.visible = this.scenario === 'root_slalom';
+    this.lureRing.visible = this.scenario === 'root_slalom' && !this.roamPrey;
   }
 }

@@ -4,6 +4,7 @@
  * zero self/bark/prey clipping, optimized < 10 ms 1080p Metal GPU frame time, zero NaN, zero errors.
  */
 import puppeteer from 'puppeteer-core';
+import { freeRoamChecks } from './free_roam_lib.mjs';
 
 const BASE = process.env.URL ?? 'http://localhost:4210/';
 const t0 = performance.now();
@@ -16,7 +17,7 @@ const check = (name, ok, detail) => {
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true,
-  protocolTimeout: 300000,
+  protocolTimeout: 600000,
   args: ['--use-angle=metal', '--ignore-gpu-blocklist', '--window-size=1920,1080'],
   defaultViewport: { width: 1920, height: 1080 },
 });
@@ -516,6 +517,10 @@ const feel = await page.evaluate(() => {
 });
 check('walk/feel: no snapped eye on the gully steps or wading (accel < 15 m/s2, < 3 cm / frame), run FOV kick 3-7 deg',
   [feel.gully, feel.wade].every((r) => r.accYMax < 15 && r.maxDyFrame < 0.03) && feel.run.fovMax > 61 && feel.run.fovMax < 65.5, feel);
+
+// ---- free roam (pass 3 item 7): every animal out at once, behaviours fire, invariants hold, frame time
+await page.close(); page = await loadPage();
+await freeRoamChecks(page, check, async () => { await page.close(); page = await loadPage(); return page; });
 
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 

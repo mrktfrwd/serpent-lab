@@ -194,6 +194,8 @@ const UP = new Vector3(0, 1, 0);
 export const PHEN_UNIFORMS = {
   uFurVel: { value: new Vector3() } as IUniform<Vector3>,
   uWet: { value: 0 } as IUniform<number>,
+  /** live fur shell count (distance LOD, see Phenacodus.furLod) */
+  uShells: { value: 14 } as IUniform<number>,
 };
 
 // ----------------------------------------------------------------------------- materials
@@ -322,10 +324,10 @@ function phenFurMaterial(): MeshStandardMaterial {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 aCoat; attribute float aFur; attribute float aWrap; varying float vWrap;
-        uniform vec3 uFurVel;
+        uniform vec3 uFurVel; uniform float uShells;
         varying vec4 vCoat; varying vec3 vWPos; varying vec4 vVCol; varying float vH; varying float vFur;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        float h = (float(gl_InstanceID) + 1.0) / ${N_SHELL}.0;
+        float h = (float(gl_InstanceID) + 1.0) / uShells;
         vH = h; vFur = aFur;
         // lie along the body (combed backward / downward), gravity droop and motion lag grow toward the tip
         transformed += normal * aFur * h;
@@ -381,7 +383,7 @@ function phenFurMaterial(): MeshStandardMaterial {
           float back = pow(max(0.0, dot(-V, uSunDir)), 3.0) * uSunAmt * sw_gobo;
           reflectedLight.directDiffuse += diffuseColor.rgb * back * tip * 1.6; }`);
   };
-  m.customProgramCacheKey = () => 'sl-phen-fur-v4';
+  m.customProgramCacheKey = () => 'sl-phen-fur-v5';
   return m;
 }
 
@@ -819,6 +821,10 @@ export class Phenacodus {
         else if (moving && leg.foot.distanceTo(leg.joint) > reach * 0.995 && this.time - leg.plantT > 0.05) {
           // dragged too far behind (gait change, braking): lift early
           this.liftLeg(i, Math.min(0.3, (1 - this.duty) * stepT), 'reach');
+        } else if (moving && this.time - leg.plantT > 0.02
+          && _c.copy(leg.joint).addScaledVector(this.F, this.speed * dt).setY(leg.joint.y + this.vy * dt).distanceTo(leg.foot) > reach * 0.998) {
+          // ...or before this frame's travel would stretch it past its reach (free roam's flee: 1.008 in the trunk step)
+          this.liftLeg(i, Math.min(0.3, (1 - this.duty) * stepT), 'reach+');
         }
       } else {
         leg.swingT += dt;
@@ -962,9 +968,13 @@ export class Phenacodus {
     let tailLift = 0;
     for (let it = 0; it < 3; it++) {
       let x = hipX - 0.08, y = 0.012, a = tailA + tailLift;
-      for (let k = 0; k < 4; k++) { a += (k > 0 ? 0.26 : 0) * (1 - 0.6 * gal); x -= Math.cos(a) * 0.145; y += Math.sin(a) * 0.145; }
-      this.toWorld(x, y, 0, _v);
-      const low = this.world.surfaceY(_v.x, _v.z) + 0.04 - _v.y;
+      // every tail joint, not only the tip: over a deadfall the mid tail is what clips the log (free roam, -0.09 m)
+      let low = -1;
+      for (let k = 0; k < 4; k++) {
+        a += (k > 0 ? 0.26 : 0) * (1 - 0.6 * gal); x -= Math.cos(a) * 0.145; y += Math.sin(a) * 0.145;
+        this.toWorld(x, y, 0, _v);
+        low = Math.max(low, this.world.surfaceY(_v.x, _v.z) + 0.04 - _v.y);
+      }
       if (low <= 0) break;
       tailLift += Math.min(0.4, low / 0.5);
     }
@@ -1396,6 +1406,18 @@ export class Phenacodus {
 
   /** Lowest point of the body skin above the ground (verify: belly never in the ground). */
   minClearS = 0;
+  /**
+   * Fur shell LOD by camera distance: the 14 shells of the whole skin cost ~1.5 M triangles a pass, which only reads
+   * up close (free roam put the animal in every walk view: 50 ms frames). Fewer, thicker-spaced shells further out,
+   * none past 22 m (the coat colour is in the skin itself).
+   */
+  furLod(dist: number) {
+    const n = dist < 5 ? N_SHELL : dist < 10 ? 9 : dist < 22 ? 5 : 0;
+    this.fur.count = Math.max(1, n);
+    this.fur.visible = n > 0;
+    PHEN_UNIFORMS.uShells.value = Math.max(1, n);
+  }
+
   minClearance(): number {
     let worst = 9;
     const a = this.posAttr.array as Float32Array;

@@ -14,7 +14,7 @@ import {
   AdditiveBlending, AlwaysDepth, AgXToneMapping, Camera, DepthTexture, FloatType, HalfFloatType,
   LinearFilter, Matrix4, Mesh, NearestFilter, NormalBlending, OrthographicCamera, PerspectiveCamera,
   Plane, PlaneGeometry, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
-  WebGLRenderTarget, type IUniform, type Texture,
+  WebGLRenderTarget, type IUniform, type Object3D, type Texture,
 } from 'three';
 import { SKY, SKY_GLSL } from '../world/sky';
 import { WATER, RIVER_HEIGHT_GLSL, waterLevelAt } from '../water/river';
@@ -47,6 +47,8 @@ export class Renderer {
   aoDebug = false;
   msaa = 4;
   planarRefl = true;
+  /** objects left out of the half-res water mirror (fur shells: millions of triangles for a blurred reflection) */
+  readonly reflSkip: Object3D[] = [];
   private aoM: ShaderMaterial;
   private aoBlurM: ShaderMaterial;
   private copyM: ShaderMaterial;
@@ -226,7 +228,10 @@ export class Renderer {
       this.reflClip.set(new Vector3(0, 1, 0), -waterY + 0.06);
       gl.clippingPlanes = [this.reflClip];
       gl.setRenderTarget(this.reflRT); gl.setClearColor(0x000000, 1); gl.clear(true, true, false);
+      const vis = this.reflSkip.map((o) => o.visible);
+      for (const o of this.reflSkip) o.visible = false;
       gl.render(world, this.reflCam);
+      this.reflSkip.forEach((o, i) => { o.visible = vis[i]; });
       gl.clippingPlanes = [];
     }
 

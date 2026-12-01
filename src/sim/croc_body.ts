@@ -138,6 +138,8 @@ export class CrocBody {
   mode: CrocMode = 'rest';
   /** world xz the croc walks / swims toward (null = hold) */
   goal: Vector3 | null = null;
+  /** free roam: lunge / haul-out factor on the cruise speed */
+  speedScale = 1;
   heading = 0;
   speed = 0;
   gaitPhase = 0;
@@ -310,7 +312,7 @@ export class CrocBody {
       let dYaw = want - this.heading;
       while (dYaw > Math.PI) dYaw -= Math.PI * 2;
       while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-      const vMax = swim ? 1.3 : this.mode === 'slide' ? 0.75 : 0.95;
+      const vMax = (swim ? 1.3 : this.mode === 'slide' ? 0.75 : 0.95) * this.speedScale;
       vT = vMax * smoothstep(0.15, 1.2, dist) * (1 - 0.5 * smoothstep(0.4, 1.4, Math.abs(dYaw)));
       const maxTurn = (Math.max(this.speed, 0.05) / 1.3) * dt;
       this.heading += Math.max(-maxTurn, Math.min(maxTurn, dYaw));

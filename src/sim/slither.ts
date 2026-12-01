@@ -136,6 +136,25 @@ export class SlitherDriver {
     this.setTourLure();
   }
 
+  /** free roam: surge factor on the cruise speed (stalk / strike burst), 1 = normal */
+  speedScale = 1;
+  /** free roam: moving keep-out circles (other animals), steered around like the static ones */
+  readonly dynKeepOut: KeepOut[] = [];
+
+  /** Drop a manual lure and carry on with the tour from the nearest waypoint. */
+  resumeTour() {
+    let best = 0, bd = 1e9;
+    for (let i = 0; i < this.tour.length; i++) {
+      const d = Math.hypot(this.tour[i].x - this.head.x, this.tour[i].z - this.head.z);
+      if (d > 1.5 && d < bd) { bd = d; best = i; }
+    }
+    this.manual = false;
+    this.arrived = false;
+    this.dwell = 0;
+    this.tourIdx = best;
+    this.setTourLure();
+  }
+
   setManualLure(p: Vector3) {
     this.lure.copy(p);
     this.manual = true;
@@ -167,6 +186,10 @@ export class SlitherDriver {
   private stepCost(x: number, z: number, y0: number): number {
     let c = 0;
     for (const o of this.keepOut) {
+      const d = Math.hypot(x - o.x, z - o.z) - o.r;
+      if (d < 0.6) c += 6 * (1 - d / 0.6);
+    }
+    for (const o of this.dynKeepOut) {
       const d = Math.hypot(x - o.x, z - o.z) - o.r;
       if (d < 0.6) c += 6 * (1 - d / 0.6);
     }
@@ -214,7 +237,7 @@ export class SlitherDriver {
     }
 
     const swim = this.headSwim;
-    const vMax = LAND_SPEED + (SWIM_SPEED - LAND_SPEED) * swim;
+    const vMax = (LAND_SPEED + (SWIM_SPEED - LAND_SPEED) * swim) * this.speedScale;
     // Slow down for sharp turns so the turn radius can follow
     const turnNeed = Math.abs(bestOff);
     const vT = this.arrived ? 0 : Math.max(0.18, vMax * smoothstep(0.35, 2.2, dist) * (1 - 0.45 * smoothstep(0.3, 1.0, turnNeed)));

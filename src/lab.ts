@@ -1,3 +1,4 @@
+import { FreeRoam } from './sim/free_roam';
 /**
  * SERPENT LAB — Milestone 5 Hyper-Realism Paleocene Titanoboa Biomechanics Studio
  *
@@ -153,11 +154,32 @@ const phen = new Phenacodus({
 });
 phen.group.visible = false;
 world.add(phen.group);
+R.reflSkip.push(phen.fur);
+const _furV = new Vector3();
 const phenDirector = new PhenacodusDirector(phen);
 let phenFollow = true;
 
 const serpent = new Titanoboa(gorge, prey);
 await serpent.loadHead();
+// Walk / explore free roam: every animal out at once (pause menu > Walk > World)
+const roam = new FreeRoam(serpent, prey, phen, riverBird, (x, z) => gorge.heightAt(x, z), (x, z) => gorge.surfaceTopAt(x, z));
+let roamPrev: SerpentScenario = 'bough_coil';
+let roamApplying = false;
+function setFreeRoam(on: boolean) {
+  if (on === roam.enabled) return;
+  roamApplying = true;
+  if (on) {
+    roamPrev = serpent.scenario;
+    applyScenario('root_slalom', false);
+    roam.start();
+    birdFollow = false; phenFollow = false;
+  } else {
+    roam.stop();
+    applyScenario(roamPrev, false);
+  }
+  roamApplying = false;
+  refreshUI();
+}
 world.add(serpent.root);
 fx.add(serpent.drips.mesh, serpent.trails.mesh, serpent.splashes.mesh, serpent.gizmos);
 
@@ -343,6 +365,7 @@ function applyPreset(id: CamPresetId) {
 }
 
 function applyScenario(id: SerpentScenario, autoCam = true) {
+  if (roam.enabled && !roamApplying) roam.stop();
   birdFollow = false;
   serpent.setScenario(id);
   phen.group.visible = id === 'phenacodus_run';
@@ -422,7 +445,8 @@ function applyShade(mode: ShadeMode) {
 const riverHeight = (x: number, z: number) => river.heightAt(x, z, simTime, riverFlow);
 
 function stepSim(dt: number, recordSnap = true) {
-  if (recordSnap) {
+  // free roam keeps no rewind history (its behaviour state is not in the snapshots, and the copies cost ~2 ms a frame)
+  if (recordSnap && !roam.enabled) {
     const phenOn = serpent.scenario === 'phenacodus_run';
     snapHistory.push({
       serp: serpent.captureSnapshot(),
@@ -438,7 +462,9 @@ function stepSim(dt: number, recordSnap = true) {
   simTime += dt;
   frameNum++;
   serpent.step(dt, riverHeight, wake);
-  if (serpent.scenario === 'phenacodus_run') phenDirector.update(dt);
+  if (roam.enabled) {
+    roam.update(dt, walker.active ? { x: walker.feet.x, z: walker.feet.z, running: walker.input.run || walker.analog.run, crouched: walker.crouch > 0.5, depth: walker.depth } : null);
+  } else if (serpent.scenario === 'phenacodus_run') phenDirector.update(dt);
 
   if ((frameNum % 10) === 0 && waterOn) {
     for (let i = 0; i < gorge.wakeObstructions.length; i++) {
@@ -527,7 +553,8 @@ function updateHeroShadow() {
 
 function drawFrame(dt: number) {
   const t0 = performance.now();
-  riverBird.update(simTime);
+  if (phen.group.visible) phen.furLod(camera.position.distanceTo(_furV.set(phen.root.x, phen.rootY, phen.root.z)));
+  if (!roam.enabled) riverBird.update(simTime);
   if (birdFollow && !walker.active) orbit.target.copy(riverBird.group.position);
   if (phenFollow && serpent.scenario === 'phenacodus_run') {
     // soft follow (keeps the user's orbit yaw / distance)
@@ -904,6 +931,8 @@ menu = new Menu({
   pickPreset: (id) => applyPreset(id as CamPresetId),
   walking: () => walker.active,
   setWalk: (on) => setWalk(on),
+  freeRoam: () => roam.enabled,
+  setFreeRoam,
   spawns: [{ id: 'gorge', lbl: 'Gorge bank (snake bough)' }, { id: 'falls', lbl: 'Falls pool shore' }, { id: 'valley', lbl: 'Lower valley island' }],
   spawn: (id) => { const sp = walkSpawns()[id]; if (!walker.active) setWalk(true, true); walker.place(sp.x, sp.z, sp.yaw, -0.05); },
   paused: () => paused,
@@ -1083,7 +1112,7 @@ function loop(now: number) {
   last = now;
   if (!paused) stepSim(dt * simSpeed);
   drawFrame(paused ? 1 / 60 : dt * simSpeed);
-  menu?.updateHud(walker.active ? 'On foot' : (SCENARIOS.find((s) => s.id === serpent.scenario)?.lbl ?? serpent.scenario) + (paused ? ' · paused' : ''));
+  menu?.updateHud(walker.active ? (roam.enabled ? 'On foot · free roam' : 'On foot') : (SCENARIOS.find((s) => s.id === serpent.scenario)?.lbl ?? serpent.scenario) + (paused ? ' · paused' : ''));
   if (!TEST) requestAnimationFrame(loop);
 }
 if (!TEST) requestAnimationFrame((t) => { last = t; loop(t); });
@@ -1161,6 +1190,15 @@ const labApi = {
     return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth, swamSec: +(swam / 60).toFixed(2), minEyeWater, maxFeetY };
   },
   walkState() { return walker.state(); },
+  /** free roam on / off (null = leave); returns the behaviour state */
+  freeRoam(on: boolean | null = null) { if (on !== null) setFreeRoam(on); return roam.state(); },
+  groundAt(x: number, z: number) { return +gorge.heightAt(x, z).toFixed(3); },
+  surfaceAt(x: number, z: number) { return +gorge.surfaceTopAt(x, z).toFixed(3); },
+  roamBodies() {
+    const b = prey.body!;
+    return { snakeHead: serpent.pos[0].toArray().map((v) => +v.toFixed(2)), crocNeck: [+b.neck.x.toFixed(2), +b.neck.y.toFixed(2), +b.neck.z.toFixed(2)], crocMode: b.mode,
+      phen: [+phen.root.x.toFixed(2), +phen.rootY.toFixed(2), +phen.root.z.toFixed(2)], phenGait: phen.gait, bird: riverBird.group.position.toArray().map((v) => +v.toFixed(2)) };
+  },
   /** pass 3 (walk feel probe): step sim + walker at 60 Hz without rendering and record the camera every frame at full
    *  precision; look = mouse px per frame (cycled), applied through the same path as pointer-lock mousemove */
   walkTrace(sec: number, look?: number[]) {
@@ -1223,6 +1261,17 @@ const labApi = {
       rays: R.post.uRays.value, lensWet: +(R.post.uLensWet.value as number).toFixed(2), ao: R.ao, contact: R.contact, refl: R.planarRefl,
     };
   },
+  /** frame cost split: sim (with history snapshots, as in play) vs render (GPU finished) */
+  perfSplit(frames = 60) {
+    const g = gl.getContext();
+    drawFrame(1 / 60); g.finish();
+    let sim = 0, draw = 0;
+    for (let i = 0; i < frames; i++) {
+      const t0 = performance.now(); stepSim(1 / 60); const t1 = performance.now(); drawFrame(1 / 60); g.finish(); const t2 = performance.now();
+      sim += t1 - t0; draw += t2 - t1;
+    }
+    return { sim: +(sim / frames).toFixed(2), draw: +(draw / frames).toFixed(2), ms: +((sim + draw) / frames).toFixed(2), calls: R.stats.calls, tris: R.stats.tris };
+  },
   perf(frames = 60) {
     const g = gl.getContext();
     drawFrame(1 / 60);
@@ -1257,4 +1306,4 @@ const labApi = {
 };
 (window as unknown as { __lab: typeof labApi }).__lab = labApi;
 Object.assign(window as unknown as Record<string, unknown>, { __sound: sound });
-if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __riverBird: riverBird, __serpent: serpent, __walker: walker, __phen: phen, __phenDirector: phenDirector, __R: R, __sound: sound });
+if (TEST) Object.assign(window as unknown as Record<string, unknown>, { __riverBird: riverBird, __serpent: serpent, __walker: walker, __phen: phen, __phenDirector: phenDirector, __prey: prey, __roam: roam, __R: R, __sound: sound });
