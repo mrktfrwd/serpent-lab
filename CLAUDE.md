@@ -14,3 +14,15 @@ Before editing or planning, always read:
   - Zero arm/body-on-bark, body-on-prey, or coil-on-coil capsule clipping (`maxPen < 0.04 m`).
   - Zero console / WebGL errors (`0` errors in headless Chrome Metal).
 - **Asset discipline:** Back up replaced files to `_backups/<date>-<what>/`; reuse SLACKWATER's proven WebGL2 renderer (`AgX` + XeGTAO + contact shadows), triplanar CC0 scans, `WaterWake`, and Lab v2 UI architecture while keeping `serpent-lab` cleanly self-contained.
+
+## Fauna Rule: every animal starts from an image bible (pass 3, 30 Nov 2026)
+No animal (creature, prey, ambient life) is modelled, rigged or placed until its bible exists and has been inspected.
+1. **Bible first:** reference sheets made with GenerateImage, saved under `docs/art/frames/fauna/<animal>/`:
+   `side.jpg`, `front.jpg`, `top.jpg`, `skin_closeup.jpg` (skin / scale / fur / shell texture), `scale_vs_human.jpg`,
+   plus `BIBLE.md` (species, sources, proportions in metres, palette, behaviour, prompts used). Keep them inside
+   `board_v0.jpg` / `ART_DIRECTION.md` (palette, light, Paleocene plausibility).
+2. **Inspect** every sheet before modelling (anatomy, proportions, plausibility); regenerate what is wrong.
+3. **Build only from those sheets** (measure proportions off side/top, colours off the close-up).
+4. **Compare before committing:** render the animal from the same side / front / top / close-up angles and put each
+   render next to its bible sheet with `node tools/bible_compare.mjs docs/art/frames/fauna/<animal>/compare_<date>.jpg <bible> <render> ...`. If it reads as a toy next
+   to the bible, it does not ship. Fewer, convincing animals beat many toy-like ones.

@@ -76,3 +76,16 @@ on the inside of the bend a gravel / sand point bar sits just proud of the water
   G1 also shows turtles and a basking log: those were removed in pass 3 (procedural turtles / dragonflies read as
   toys; no animal goes in without its own fauna bible, see below).
 - **Preset:** `J1_point_bar`.
+
+## Fauna Bible Rule (pass 3) — see also CLAUDE.md
+Every animal is built from an image bible first: GenerateImage reference sheets (side, front, top, close-up of the
+skin / scale / fur / shell texture, scale against a human) in `docs/art/frames/fauna/<animal>/` with a `BIBLE.md`,
+inspected before modelling, built only from those sheets, and compared side by side (render vs bible) before commit.
+Status of the animals in the Lab (30 Nov 2026):
+| Animal | Bible today | Gap to close under the rule |
+|---|---|---|
+| *Titanoboa* | `board_v0.jpg` B1–E1 (pose / material frames) | dedicated side / top / scale-vs-human sheets |
+| juvenile dyrosaurid (E1 prey) | `board_v0.jpg` E1 only | full fauna sheet set |
+| *Phenacodus* | `docs/art/phenacodus/` (board + flow frames, PROMPTS.md) | top + scale-vs-human sheets, move into `fauna/` |
+| river bird | none found in docs | full fauna sheet set (or remove) |
+| turtles, dragonflies (pass 2) | — | removed in pass 3 (read as toys) |
