@@ -67,3 +67,18 @@ generation status: `docs/art/phenacodus/PROMPTS.md` (board `board_phenacodus_v0.
   phase, spine flexion-extension in the lumbar region, head-neck counter-pitch, tail as a balancing rudder. The
   body's vertical and pitch motion is integrated (spring legs in stance, ballistic in flight), feet never slide
   while planted.
+
+## Lower Reach: *Carbonemys* point bar (frame `frames/G1.jpg`) — added 30 Nov 2026 (pass 2)
+The first explorable area past the falls basin: the lower river runs west out of the plunge pool and bends hard;
+on the inside of the bend a gravel / sand point bar sits just proud of the water with a shallow slack backwater.
+- **Look (G1):** grey-ochre sand and gravel with dark rounded basalt cobbles (no moss mat), a copper-brown deadfall log
+  with ochre shelf fungi running from the bar into the river, bedded basalt walls with moss ledges and tree ferns
+  across the channel, the same cool mist + one warm sun-break shaft.
+- **Fauna (science):** *Carbonemys cofrinii*, a giant pelomedusoid side-necked turtle from the Cerrejón Formation
+  (~60 Mya, the same beds as *Titanoboa*), shell ~1.5–1.7 m, low dark domed carapace; pleurodires fold the neck
+  sideways under the shell rim. Dragonflies (Odonata) are long established by the Paleocene. Palms are known from
+  Cerrejón (fits the existing understory palms).
+- **Behaviour:** the basking turtle on the log slides into the river when a walker comes within ~3 m and climbs
+  back ~25 s after you leave; the adult on the sand tucks its head sideways; dragonflies hover and dart over the
+  backwater and scatter from a close eye.
+- **Preset:** `J1_point_bar`. Check: `node tools/lower_reach_check.mjs`.

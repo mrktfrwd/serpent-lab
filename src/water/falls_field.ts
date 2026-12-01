@@ -109,7 +109,28 @@ export function applyFallsTerrain(x: number, z: number, y: number): number {
     const bar = Math.exp(-(((f.a - 9.5) / 3.5) ** 2) - (((f.c + 6.6) / 2.4) ** 2));
     y += 0.55 * bar;
   }
+  // lower reach (pass 2, frame G1): a gravel / sand point bar on the inside of the hard bend west of the basin,
+  // just proud of the lower river, with a shallow backwater scoured along its outer edge
+  const pb = pointBar(x, z);
+  if (pb.w > 0.001) {
+    const lvl = -FALLS_H;
+    const prof = lvl - 0.14 + 0.40 * ss(3.6, 7.2, -pb.s) + 0.06 * Math.sin(x * 0.9 + z * 0.6) * Math.sin(x * 0.37 - z * 0.81);
+    // backwater: a 0.4-0.6 m deep slack pool cut into the downstream half of the bar, open to the river at its tail
+    const bw = Math.exp(-(((pb.a - 44.5) / 3.2) ** 2) - (((-pb.s - 6.2) / 1.5) ** 2));
+    const target = prof - 0.75 * bw;
+    y = y + (Math.max(y, target) - y) * pb.w * (1 - bw) + (target - y) * pb.w * bw;
+  }
   return y;
+}
+
+/** lower-reach point bar: weight 0..1, s = signed metres across the channel (negative = inside of the bend), a */
+export function pointBar(x: number, z: number): { w: number; s: number; a: number } {
+  if (z < 30 || x > -26) return { w: 0, s: 0, a: 0 };
+  const { a } = fallsLocal(x, z);
+  const sl = riverSlopeX(z);
+  const s = (x - riverCenterX(z)) / Math.sqrt(1 + sl * sl);
+  const w = ss(29, 34, a) * (1 - ss(50, 55, a)) * ss(-2.6, -3.6, s) * (1 - ss(9.0, 10.5, -s));
+  return { w, s, a };
 }
 
 /** trees / understory stay off the walls, the pool and the gully */
@@ -120,12 +141,16 @@ export function inFallsClearing(x: number, z: number): boolean {
   // the gully path keeps a clear corridor (a trunk at 2.3 m filled the view walking down it)
   if (f.ramp > 0.05 && Math.abs(f.c - RAMP.c) < RAMP.half + 2.0) return true;
   if (f.low > 0.02 && f.low < 0.98 && f.ramp < 0.05) return true;   // the steep corridor walls
+  if (pointBar(x, z).w > 0.25) return true;                          // the open gravel point bar (G1)
   return false;
 }
 
 /** walk-mode bounds: the gorge rectangle plus the falls basin, gully and lower reach */
 export function fallsWalkable(x: number, z: number): boolean {
-  if (z < 17 || z > 40.5 || x < -36) return false;
+  if (z < 17 || z > 54 || x < -62) return false;
+  // pass 2: on down the lower reach past the point bar (G1): the channel floor, the bar and the wall foot only (the
+  // walls out there are not part of the set: their terrace ledges would be cut-off islands)
+  if (z > 40.5 || x < -36) return x < -30 && z > 36 && (pointBar(x, z).w > 0.05 || riverPerpDist(x, z) < COR_W + 1.0);
   const f = fallsField(x, z);
   return f.a > -6 && (f.dPool < 3.5 || f.ramp > 0.02 || f.low > 0.02 || riverPerpDist(x, z) < COR_W + 1.5);
 }
@@ -171,6 +196,13 @@ vec4 sl_falls(vec2 xz){
   return vec4(ac, low, wl);
 }
 float sl_fallsLevel(vec2 xz){ return -SL_FALLS_H * sl_falls(xz).w; }
+/** lower-reach point bar weight (twin of pointBar) */
+float sl_pointBar(vec2 xz){
+  if (xz.y < 30.0 || xz.x > -26.0) return 0.0;
+  float a = sl_falls(xz).x, sl = sl_riverSlope(xz.y);
+  float s = (xz.x - sl_riverCX(xz.y)) / sqrt(1.0 + sl * sl);
+  return sl_fss(29.0, 34.0, a) * (1.0 - sl_fss(50.0, 55.0, a)) * sl_fss(-2.6, -3.6, s) * (1.0 - sl_fss(9.0, 10.5, -s));
+}
 /** terrain band hidden behind the basalt face mesh */
 float sl_fallsCliffBand(vec2 xz){
   if (xz.y < 17.0) return 0.0;

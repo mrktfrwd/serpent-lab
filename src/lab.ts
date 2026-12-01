@@ -251,7 +251,7 @@ addPathLine(gorge.cypressPath.bough.map((n) => n.p), 0x4ef59c, 0.14);
 }
 
 // ------------------------------------------------------------------ camera presets & scenarios
-type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory' | 'G1_flight' | 'H1_falls' | 'I1_brink';
+type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory' | 'G1_flight' | 'H1_falls' | 'I1_brink' | 'J1_point_bar';
 type ShadeMode = 'normal' | 'ao' | 'clay' | 'wire';
 type LightMode = 'forest' | 'studio';
 
@@ -271,6 +271,8 @@ const CAM_PRESETS: Record<CamPresetId, CamPreset> = {
   // falls frame (falls_field): a = metres downstream of the lip, c = across (+ = left / east bank)
   H1_falls: lookFrom(fallsWorld(13.5, -3.2), -FALLS_H + 1.5, fallsWorld(0.6, 0.2), -FALLS_H * 0.55, 'H1 Falls', 44),
   I1_brink: lookFrom(fallsWorld(-6.0, 1.2), 2.6, fallsWorld(7, 0), -FALLS_H, 'I1 Brink', 50),
+  // lower reach point bar (frame G1): basking Carbonemys on the half-sunk log, the falls gorge upstream behind
+  J1_point_bar: lookFrom({ x: -48.6, z: 44.6 }, -FALLS_H + 1.15, { x: -41.6, z: 41.8 }, -FALLS_H + 0.05, 'J1 Point Bar', 50),
   F1_understory: { lbl: 'F1 Understory', target: [4.2, 0.55, 5.4], yaw: -0.46, pitch: 0.09, dist: 6.2, fov: 50 },
 };
 
@@ -434,6 +436,7 @@ function stepSim(dt: number, recordSnap = true) {
   frameNum++;
   serpent.step(dt, riverHeight, wake);
   if (serpent.scenario === 'phenacodus_run') phenDirector.update(dt);
+  gorge.lowerReach.update(simTime, dt, camera.position, walker.active);
 
   if ((frameNum % 10) === 0 && waterOn) {
     for (let i = 0; i < gorge.wakeObstructions.length; i++) {
@@ -1113,6 +1116,7 @@ const labApi = {
   },
   walkState() { return walker.state(); },
   understory() { return gorge.root.userData.understory; },
+  lowerReach() { return gorge.lowerReach.stats(); },
   /** review: show / hide every object with this name in any scene */
   setVisible(name: string, on: boolean) { let n = 0; for (const sc of [world, water, fx]) sc.traverse((o) => { if (o.name === name) { o.visible = on; n++; } }); drawFrame(1 / 60); return n; },
   webs() { return orbWebs.group.children.length ? (orbWebs as unknown as { centres?: number[][] }).centres ?? [] : []; },

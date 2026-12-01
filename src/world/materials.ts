@@ -244,6 +244,14 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     vec3 trodden = mix(vec3(0.060, 0.044, 0.028), vec3(0.092, 0.070, 0.046), micro) * (0.85 + 0.3 * sMud.r);
     col = mix(col, trodden * mix(1.0, 0.6, wet), trail * 0.85);
     col = mix(col, oliveMoss, moss * (1.0 - wet * 0.68));
+    // lower-reach point bar (G1): open grey-ochre sand and gravel with dark basalt cobbles, no moss mat
+    float pBar = sl_pointBar(p.xz);
+    if (pBar > 0.001) {
+      vec3 gravel = mix(vec3(0.105, 0.094, 0.072), vec3(0.205, 0.178, 0.132), smoothstep(0.30, 0.75, pebble)) * sSt;
+      float cob = smoothstep(0.56, 0.80, sw_fbm(p.xz * 3.3 + 1.7));
+      gravel = mix(gravel, vec3(0.034, 0.035, 0.035) * sSt, cob * 0.75);
+      col = mix(col, gravel * mix(1.0, 0.55, wet), pBar * (1.0 - sub));
+    }
     // falls basin: the steep walls of the corridor / gully are bedded basalt (strata, joints, moss on the ledges),
     // matching the face mesh, not a smooth 50 deg soil slope
     if (p.z > 17.0) {
@@ -301,7 +309,7 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
       sw_specK *= mix(1.0, 0.30, sub);
       roughnessFactor = mix(roughnessFactor, 0.6, sub);
     }
-  `, 'sl-gorge-terrain-v20');
+  `, 'sl-gorge-terrain-v22');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */

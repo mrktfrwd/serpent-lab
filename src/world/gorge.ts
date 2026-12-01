@@ -18,8 +18,9 @@ import {
 import { riverCenterX, riverPerpDist, RIVER_HALF_WIDTH } from '../water/river';
 import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
 import { buildUnderstory, frond } from './understory';
+import { buildLowerReach, type LowerReach } from './lower_reach';
 import { gorgeHeightAt } from './terrain';
-import { fallsField, fallsLevel, fallsWorld, inFallsClearing, POOL_W } from '../water/falls_field';
+import { fallsField, fallsLevel, fallsWorld, inFallsClearing, pointBar, POOL_W } from '../water/falls_field';
 const POOL_RIM_C = POOL_W - 2.5;
 import { makeFallsLandform } from './falls';
 
@@ -28,6 +29,8 @@ export interface SpineNode { p: Vector3; r: number }
 export interface CypressPath { trunk: SpineNode[]; bough: SpineNode[] }
 
 export interface GorgeArena {
+  /** lower-reach point bar life (turtles, dragonflies): call update every frame */
+  lowerReach: LowerReach;
   root: Group;
   motes: Points;
   bvh: MeshBVH;
@@ -400,7 +403,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   root.add(terrainMesh);
   collideParts.push(stripForBvh(terrainGeo));
   // 1b. Terrain beyond the original 84 m square, west and downstream, where the lower river runs on from the falls
-  // basin (same 84/128 m grid so the seams share vertices; seen through fog only, no collider)
+  // basin (same 84/128 m grid so the seams share vertices; collides: the lower reach west of the basin is walkable)
   {
     const D = 84 / 128;
     const ext = (x0: number, z0: number, nx: number, nz: number) => {
@@ -413,6 +416,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const m = new Mesh(g, terrainMesh.material);
       m.receiveShadow = true;
       root.add(m);
+      collideParts.push(stripForBvh(g));   // pass 2: the lower reach (point bar, G1) is walkable now
     };
     ext(-42 - 48 * D, 42, 48 + 128, 48);          // downstream strip, z 42 -> 73.5
     ext(-42 - 48 * D, -42 + 64 * D, 48, 64);       // west strip, z 0 -> 42
@@ -1093,6 +1097,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.6) continue;
     const y = gorgeHeightAt(x, z);
     if (y < fallsLevel(x, z) + 0.4) continue;
+    if (x < -28 && z > 34 && (pointBar(x, z).w > 0 || riverPerpDist(x, z) < 8.6 + 2.6)) continue;   // the walkable lower reach (G1)
     const s = 1.1 + hash2(i, 95.1) * 1.0;
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 97.7) * Math.PI * 2);
@@ -1114,6 +1119,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   root.add(bgTrunks, bgCanopies);
 
   let floraDensity = (_x: number, _z: number) => 0;
+  let lowerReach: LowerReach | undefined;
   // 8e. Forest-floor understory: ground ferns, aroids, understory palms, deadfall (understory.ts)
   {
     const trunks: { x: number; z: number; r: number }[] = [];
@@ -1129,6 +1135,10 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     });
     root.userData.understory = { ferns: st.ferns, aroids: st.aroids, palms: st.palms, logs: st.logs, logSpots: st.logSpots };
     floraDensity = st.density;
+    // 8e'. Lower reach point bar (G1): basking Carbonemys on the half-sunk log + one on the sand, dragonflies
+    lowerReach = buildLowerReach({ heightAt: gorgeHeightAt, collide: collideParts, log: st.logSpots[st.logSpots.length - 1] });
+    root.add(lowerReach.root);
+    root.userData.lowerReach = lowerReach;
   }
 
   // 8f. Downstream ledge falls: columnar basalt face round the plunge pool + lip blocks (falls.ts)
@@ -1157,5 +1167,6 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     boughMid,
     mudClearing: new Vector3(-6.4, gorgeHeightAt(-6.4, 4.2), 4.2),
     floraDensity,
+    lowerReach: lowerReach!,
   };
 }
