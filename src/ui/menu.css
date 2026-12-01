@@ -1,10 +1,6 @@
 /* pass 3 item 6: minimal in-play HUD + pause menu (glass card over a dimmed, blurred scene) */
 #lab-ui { --pm-glass: rgba(14, 19, 16, 0.72); --pm-edge: rgba(232, 237, 230, 0.12); --pm-hi: #e3b766; --pm-txt: #eef2ec; --pm-dim: #95a49a;
   font-family: "Inter", "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif; }
-/* the old studio panels live in Lab tools now */
-#lab-ui:not(.lab-open) .lab-rail, #lab-ui:not(.lab-open) .lab-tel, #lab-ui:not(.lab-open) .lab-bar, #lab-ui .lab-hint { display: none !important; }
-#lab-ui .walk-exit, #lab-ui .walk-gear, #lab-ui .walk-set { display: none !important; }
-#lab-ui.lab-open .hud-brand { left: 322px; }
 
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud-brand { position: absolute; top: 16px; left: 18px; display: flex; align-items: center; gap: 10px; color: var(--pm-txt);
@@ -78,4 +74,19 @@
 .pm-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 28px; }
 .pm-kv { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 10px; padding: 5px 0; font-size: 12.5px; border-bottom: 1px solid rgba(255,255,255,.04); }
 .pm-kv kbd { justify-self: start; }
+.pm-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+.pm-tabs .pm-btn { padding: 8px 16px; border-radius: 999px; }
+.pm-grid.lab { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); margin: 0 0 6px; }
+.pm-lab .pm-seg { margin-bottom: 6px; }
+.pm-kv.tel { grid-template-columns: 150px 1fr; }
+.pm-kv.tel b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pm-kv.tel b.ok, .hud-tel b.ok { color: #7ef0a8; }
+.pm-kv.tel b.bad, .hud-tel b.bad { color: #ff7a68; }
+/* compact telemetry overlay (optional, Lab tools > Telemetry) */
+.hud-tel { position: absolute; top: 54px; right: 14px; display: none; min-width: 190px; padding: 8px 11px; border-radius: 12px; font-size: 11px;
+  background: rgba(10,14,12,.5); border: 1px solid var(--pm-edge); color: var(--pm-txt); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.hud-tel.show { display: grid; gap: 3px; }
+.hud-tel div { display: flex; justify-content: space-between; gap: 14px; }
+.hud-tel span { color: var(--pm-dim); }
+.hud-tel b { font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { .pm-card { grid-template-columns: 1fr; height: auto; max-height: calc(100vh - 24px); } .pm-nav { flex-direction: row; flex-wrap: wrap; } .pm-title, .pm-foot { display: none; } }

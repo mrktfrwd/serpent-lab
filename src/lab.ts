@@ -33,7 +33,7 @@ import { Walker } from './walk';
 import { Soundscape } from './audio';
 import { OrbWebs, type WebSpec } from './world/orb_web';
 import { installShadowCascade } from './core/cascade';
-import { Menu, type Quality } from './ui/menu';
+import { Menu, type LabTab, type Quality } from './ui/menu';
 installShadowCascade();   // near + far sun shadow cascades (before any material compiles)
 
 const ENV_SKY_MEAN = 0.22;
@@ -652,7 +652,6 @@ function drawFrame(dt: number) {
     perfAccum = 0;
     perfSamples = 0;
   }
-  updateTelemetry();
 }
 
 // ------------------------------------------------------------------ pointer orbit, Shift+Click scent lure & hotkeys
@@ -766,146 +765,19 @@ window.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------ Studio UI
 const PRESET_LIST = Object.entries(CAM_PRESETS) as [CamPresetId, CamPreset][];
+// pass 3 item 8: the studio rail, telemetry box and timeline bar are gone; their controls live in the pause menu's
+// Lab tools (Shading / Optics / Sim / Telemetry). Only the walk crosshair + key hint stay on screen.
 ui.innerHTML = `
-  <aside class="lab-rail">
-    <div class="lab-head"><h1>Serpent Lab</h1><span>Paleocene · 13 m</span></div>
-    <div class="lab-sec">
-      <div class="lab-lbl"><span>Scenarios</span><span>7 Live · 60 Jts</span></div>
-      <div class="lab-grid">
-        ${SCENARIOS.map((s) => `<button class="lab-btn" data-sc="${s.id}">${s.lbl}</button>`).join('')}
-      </div>
-      <div class="lab-grid tri" style="margin-top:4px">
-        <button class="lab-btn amber" id="btn-strike">Strike (F)</button>
-        <button class="lab-btn amber" id="btn-struggle">Struggle</button>
-        <button class="lab-btn alt" id="btn-focus-head">Skull</button>
-      </div>
-      <div class="lab-slider amber" style="margin-top:4px">
-        <div class="lab-lbl"><span>Kinetic Jaw Gape</span><span id="v-jaw">0.00 rad</span></div>
-        <input id="r-jaw" type="range" min="0" max="0.78" step="0.02" value="0" />
-      </div>
-    </div>
-    <div class="lab-sec">
-      <div class="lab-lbl"><span>Visual Bible Views</span><span>A1 – I1</span></div>
-      <div class="lab-grid">
-        ${PRESET_LIST.map(([id, c]) => `<button class="lab-btn alt" data-cam="${id}">${c.lbl}</button>`).join('')}
-      </div>
-      <button class="lab-btn amber" id="btn-walk" style="width:100%;margin-top:4px">Walk the Gorge (V)</button>
-    </div>
-    <div class="lab-sec">
-      <div class="lab-lbl"><span>Shading &amp; Inspection</span><span>G · W · L</span></div>
-      <div class="lab-grid quad">
-        <button class="lab-btn amber" data-shade="normal">PBR</button>
-        <button class="lab-btn amber" data-shade="ao">AO</button>
-        <button class="lab-btn amber" data-shade="clay">Clay</button>
-        <button class="lab-btn amber" data-shade="wire">Wire</button>
-      </div>
-      <div class="lab-grid tri">
-        <button class="lab-btn amber" id="btn-light">Forest</button>
-        <button class="lab-btn alt" id="btn-water">River: On</button>
-        <button class="lab-btn" id="btn-gizmo">Gizmos (G)</button>
-      </div>
-    </div>
-    <div class="lab-sec">
-      <div class="lab-lbl"><span>Optics, Atmosphere &amp; River</span><span>35mm</span></div>
-      <div class="lab-slider amber">
-        <div class="lab-lbl"><span>Lens Bokeh DoF</span><span id="v-dof">0.48</span></div>
-        <input id="r-dof" type="range" min="0" max="1.0" step="0.02" value="0.48" />
-      </div>
-      <div class="lab-slider amber">
-        <div class="lab-lbl"><span>Sun-Break Azimuth</span><span id="v-az">0°</span></div>
-        <input id="r-az" type="range" min="-180" max="180" step="5" value="0" />
-      </div>
-      <div class="lab-slider amber">
-        <div class="lab-lbl"><span>Sun-Break Shafts</span><span id="v-brk">0.92</span></div>
-        <input id="r-brk" type="range" min="0" max="1.2" step="0.02" value="0.92" />
-      </div>
-      <div class="lab-slider">
-        <div class="lab-lbl"><span>Gorge Mist Density</span><span id="v-mist">0.021</span></div>
-        <input id="r-mist" type="range" min="0" max="0.06" step="0.002" value="0.021" />
-      </div>
-      <div class="lab-slider">
-        <div class="lab-lbl"><span>River Flow Speed</span><span id="v-flow">1.0×</span></div>
-        <input id="r-flow" type="range" min="0" max="2.5" step="0.1" value="1.0" />
-      </div>
-    </div>
-  </aside>
   <div class="walk-hud">
     <div class="walk-dot"></div>
-    <button class="lab-btn walk-exit" id="btn-walk-exit">Exit Walk (V)</button>
-    <button class="lab-btn walk-gear" id="btn-walk-set" title="Walk settings">Settings</button>
-    <div class="walk-set" id="walk-set">
-      <label>Look sensitivity <input type="range" id="ws-sens" min="0.3" max="2.5" step="0.05"><output id="ws-sens-o"></output></label>
-      <label>Head bob <input type="range" id="ws-bob" min="0" max="2" step="0.05"><output id="ws-bob-o"></output></label>
-      <label>Lens (vertical FOV) <input type="range" id="ws-fov" min="20" max="75" step="1"><output id="ws-fov-o"></output></label>
-      <label class="chk"><input type="checkbox" id="ws-inv"> Invert look</label>
-    </div>
     <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>C</b> crouch · <b>Q</b> duck / dive · <b>Scroll</b> lens · <b>M</b> sound · <b>Esc</b> menu · <b>V</b> exit</div>
   </div>
-  <div class="lab-hint">V: Walk · M: Sound · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
-  <aside class="lab-tel">
-    <div class="kv"><span>Perf</span><b id="t-perf">-</b></div>
-    <div class="kv"><span>Scenario</span><b id="t-sc">bough_coil</b></div>
-    <div class="kv"><span>Seg Stretch</span><b id="t-seg">1.000×</b></div>
-    <div class="kv"><span>Pen (S/B/P)</span><b id="t-pen">0.00/0.00/0.00</b></div>
-    <div class="kv"><span>Wet / Squeeze</span><b id="t-wet">0.45 · 0.00</b></div>
-    <div class="lab-tel-actions">
-      <button class="lab-btn alt" id="btn-copy-cam">Copy Cam</button>
-      <button class="lab-btn amber" id="btn-snap-png">Save PNG</button>
-    </div>
-  </aside>
-  <footer class="lab-bar">
-    <button class="lab-btn" id="btn-play" style="min-width:56px">Pause</button>
-    <button class="lab-btn" id="btn-step-back" title="Rewind 1 frame ([)">-1f</button>
-    <button class="lab-btn" id="btn-step-fwd" title="Advance 1 frame (])">+1f</button>
-    <button class="lab-btn" id="btn-reset">Reset</button>
-    <div class="sep"></div>
-    <button class="lab-btn amber" data-spd="0.25">0.25×</button>
-    <button class="lab-btn amber" data-spd="0.5">0.5×</button>
-    <button class="lab-btn amber on" data-spd="1">1×</button>
-    <div class="sep"></div>
-    <div class="lab-beats" id="hunt-beats" style="display:flex;gap:4px">
-      <button class="lab-btn alt" data-seek="2.0">Stalk</button>
-      <button class="lab-btn alt" data-seek="5.0">Strike</button>
-      <button class="lab-btn alt" data-seek="8.5">Wrap</button>
-      <button class="lab-btn alt" data-seek="13.5">Squeeze</button>
-    </div>
-    <div style="flex:1;display:flex;align-items:center;gap:6px;min-width:120px">
-      <input id="r-scrub" type="range" min="0" max="12" step="0.1" value="0" style="width:100%" />
-    </div>
-    <div class="lab-clock" id="t-clock">t=0.00s · f=0</div>
-  </footer>
 `;
 
 const $ = (s: string) => ui.querySelector(s) as HTMLElement;
-const $$ = (s: string) => Array.from(ui.querySelectorAll(s)) as HTMLElement[];
 
-$$('[data-sc]').forEach((b) => b.addEventListener('click', () => applyScenario(b.dataset.sc as SerpentScenario, true)));
-$$('[data-cam]').forEach((b) => b.addEventListener('click', () => applyPreset(b.dataset.cam as CamPresetId)));
-$$('[data-shade]').forEach((b) => b.addEventListener('click', () => { applyShade(b.dataset.shade as ShadeMode); refreshUI(); }));
-$('#btn-strike').addEventListener('click', () => serpent.triggerStrike());
-$('#btn-walk').addEventListener('click', () => setWalk(true));
-$('#btn-walk-exit').addEventListener('click', () => setWalk(false));
-// walk settings (saved between visits)
-{
-  const KEY = 'serpent-lab.walk-settings';
-  try { Object.assign(walker.settings, JSON.parse(localStorage.getItem(KEY) ?? '{}')); } catch { /* keep defaults */ }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(walker.settings)); } catch { /* private mode */ } };
-  const panel = $('#walk-set');
-  $('#btn-walk-set').addEventListener('click', (e) => { e.stopPropagation(); panel.classList.toggle('open'); if (document.pointerLockElement) document.exitPointerLock(); });
-  const bind = (id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) => {
-    const inp = $(`#${id}`) as HTMLInputElement, out = $(`#${id}-o`);
-    const show = () => { inp.value = String(get()); out.textContent = fmt(get()); };
-    inp.addEventListener('input', () => { set(+inp.value); out.textContent = fmt(+inp.value); save(); });
-    panel.addEventListener('pointerenter', show);
-    show();
-  };
-  bind('ws-sens', () => walker.settings.sens, (v) => { walker.settings.sens = v; }, (v) => `${v.toFixed(2)}x`);
-  bind('ws-bob', () => walker.settings.bob, (v) => { walker.settings.bob = v; }, (v) => (v < 0.01 ? 'off' : `${v.toFixed(2)}x`));
-  bind('ws-fov', () => Math.round(walker.fov), (v) => { walker.fov = v; }, (v) => `${Math.round(v)} deg`);
-  const inv = $('#ws-inv') as HTMLInputElement;
-  inv.checked = walker.settings.invertY;
-  inv.addEventListener('change', () => { walker.settings.invertY = inv.checked; save(); });
-}
+// walk settings saved between visits (edited in Settings)
+try { Object.assign(walker.settings, JSON.parse(localStorage.getItem('serpent-lab.walk-settings') ?? '{}')); } catch { /* keep defaults */ }
 // pass 3 item 6: minimal HUD + pause menu (Esc / P / gamepad Start); the studio rail etc. are its 'Lab tools'
 const QUALITY_KEY = 'serpent-lab.quality';
 let quality: Quality = 'high';
@@ -922,6 +794,80 @@ const walkSpawns = (): Record<string, { x: number; z: number; yaw: number }> => 
   falls: (() => { const b = fallsWorld(RAMP.a1, RAMP.c), P = fallsWorld(3, 0); return { x: b.x, z: b.z, yaw: Math.atan2(-(P.x - b.x), -(P.z - b.z)) }; })(),
   valley: { x: -66, z: 55, yaw: 1.5 },
 });
+function copyCam() {
+  const f = camFocus.toArray().map((n) => +n.toFixed(2));
+  const txt = JSON.stringify({ target: f, yaw: +orbit.yaw.toFixed(3), pitch: +orbit.pitch.toFixed(3), dist: +orbit.dist.toFixed(2), fov: orbit.fov });
+  navigator.clipboard?.writeText(txt).catch(() => {});
+  menu?.toast('Camera copied');
+  return txt;
+}
+function savePng() {
+  drawFrame(1 / 60);
+  const a = document.createElement('a');
+  a.download = `serpent_lab_${serpent.scenario}_${activePreset}.png`;
+  a.href = canvas.toDataURL('image/png');
+  if (!TEST) a.click();
+  menu?.toast(`Saved ${a.download}`);
+  return a.download;
+}
+/** Every control of the old rail / telemetry / timeline that is not already in another pane (see PROGRESS item 8). */
+function labTabs(): LabTab[] {
+  const m = () => serpent.metrics;
+  const toggleGizmos = () => { showGizmos = !showGizmos; gizmoGroup.visible = showGizmos; serpent.gizmos.visible = showGizmos; };
+  return [
+    { id: 'shading', lbl: 'Shading', hint: 'Shading mode, lighting rig, river and debug gizmos.', items: [
+      { kind: 'h', lbl: 'Shading mode' },
+      { kind: 'btns', seg: true, buttons: (['normal', 'ao', 'clay', 'wire'] as ShadeMode[]).map((k) => ({ id: `shade-${k}`, lbl: { normal: 'PBR', ao: 'AO', clay: 'Clay', wire: 'Wire' }[k], act: () => applyShade(k), on: () => shadeMode === k })) },
+      { kind: 'h', lbl: 'Lighting' },
+      { kind: 'btns', seg: true, buttons: (['forest', 'studio'] as LightMode[]).map((k) => ({ id: `light-${k}`, lbl: k === 'forest' ? 'Forest' : 'Studio', act: () => applyLighting(k), on: () => lightMode === k })) },
+      { kind: 'h', lbl: 'Inspection' },
+      { kind: 'toggle', id: 'water', lbl: 'River water (W)', get: () => waterOn, set: (v) => { waterOn = v; } },
+      { kind: 'toggle', id: 'gizmo', lbl: 'Gizmos: lure, spine, contact (G)', get: () => showGizmos, set: (v) => { if (v !== showGizmos) toggleGizmos(); } },
+    ] },
+    { id: 'optics', lbl: 'Optics', hint: 'Lens, sun, atmosphere and river flow.', items: [
+      { kind: 'range', id: 'dof', lbl: 'Lens bokeh DoF', min: 0, max: 1, step: 0.02, get: () => dofStrength, set: (v) => { dofStrength = v; }, fmt: (v) => v.toFixed(2) },
+      { kind: 'range', id: 'az', lbl: 'Sun-break azimuth', min: -180, max: 180, step: 5, get: () => sunAzDeg, set: (v) => applySunAzimuth(v), fmt: (v) => `${Math.round(v)}°` },
+      { kind: 'range', id: 'brk', lbl: 'Sun-break shafts', min: 0, max: 1.2, step: 0.02, get: () => sunBreak, set: (v) => { sunBreak = v; }, fmt: (v) => v.toFixed(2) },
+      { kind: 'range', id: 'mist', lbl: 'Gorge mist density', min: 0, max: 0.06, step: 0.002, get: () => mistDens, set: (v) => { mistDens = v; }, fmt: (v) => v.toFixed(3) },
+      { kind: 'range', id: 'flow', lbl: 'River flow speed', min: 0, max: 2.5, step: 0.1, get: () => riverFlow, set: (v) => { riverFlow = v; }, fmt: (v) => `${v.toFixed(1)}×` },
+    ] },
+    { id: 'sim', lbl: 'Sim', hint: 'Playback, frame stepping, the timeline, and the snake / prey actions.', items: [
+      { kind: 'h', lbl: 'Playback', note: 'The menu holds the sim while it is open; Play / Pause sets what Resume goes back to. Frame steps and the timeline act at once.' },
+      { kind: 'btns', buttons: [
+        { id: 'play', lbl: 'Pause', label: () => (menu?.resumePaused ? 'Play on resume' : 'Pause on resume'), act: () => { if (menu) menu.resumePaused = !menu.resumePaused; }, on: () => !!menu?.resumePaused },
+        { id: 'back', lbl: '−1 frame ([)', act: () => stepBackFrame() },
+        { id: 'fwd', lbl: '+1 frame (])', act: () => stepForwardFrame() },
+        { id: 'reset', lbl: 'Reset (R)', act: () => applyScenario(serpent.scenario, true) },
+      ] },
+      { kind: 'btns', seg: true, buttons: [0.25, 0.5, 1].map((v) => ({ id: `spd-${String(v).replace('.', '')}`, lbl: `${v}×`, act: () => { simSpeed = v; }, on: () => simSpeed === v })) },
+      { kind: 'range', id: 'scrub', lbl: 'Timeline (s)', min: 0, max: 12, step: 0.1, live: true, get: () => Math.min(12, +simTime.toFixed(1)), set: (v) => seekToTime(v), fmt: (v) => `${v.toFixed(1)} s` },
+      { kind: 'read', id: 'clock', lbl: 'Clock', get: () => `t=${simTime.toFixed(2)} s · f=${frameNum}` },
+      { kind: 'h', lbl: 'Ambush hunt beats', note: 'Jumps to the beat (switches to Ambush hunt).' },
+      { kind: 'btns', buttons: ([['Stalk', 2.0], ['Strike', 5.0], ['Wrap', 8.5], ['Squeeze', 13.5]] as [string, number][]).map(([l, t]) => ({ id: `beat-${l.toLowerCase()}`, lbl: l, act: () => { if (serpent.scenario !== 'ambush_hunt') applyScenario('ambush_hunt', true); seekToTime(t); } })) },
+      { kind: 'h', lbl: 'Actions' },
+      { kind: 'btns', buttons: [
+        { id: 'strike', lbl: 'Strike (F)', act: () => serpent.triggerStrike() },
+        { id: 'struggle', lbl: 'Prey struggle (S)', act: () => { if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true); prey.triggerStruggle(); } },
+        { id: 'skull', lbl: 'Skull close-up', act: () => { activePreset = 'C1_macro'; focusHead(1.12, 0.07, 1.16, 34); } },
+      ] },
+      { kind: 'range', id: 'jaw', lbl: 'Kinetic jaw gape', min: 0, max: 0.78, step: 0.02, live: true, get: () => serpent.jawOverride ?? 0, set: (v) => { serpent.jawOverride = v; serpent.refreshHead(); }, fmt: (v) => `${v.toFixed(2)} rad` },
+    ] },
+    { id: 'tel', lbl: 'Telemetry', hint: 'Live sim invariants and render cost; capture tools.', items: [
+      { kind: 'read', id: 'perf', lbl: 'Perf', get: () => `${perfMs.toFixed(1)} ms · ${R.stats.calls} dc · ${(R.stats.tris / 1000).toFixed(0)}k △` },
+      { kind: 'read', id: 'sc', lbl: 'Scenario', get: () => (m().huntStage ? `hunt · ${m().huntStage}` : m().scenario) },
+      { kind: 'read', id: 'seg', lbl: 'Seg stretch', get: () => `${m().maxSegRatio.toFixed(3)}×`, ok: () => m().maxSegRatio <= 1.04 },
+      { kind: 'read', id: 'pen', lbl: 'Pen self / bark / prey', get: () => `${m().maxSelfPen.toFixed(2)} / ${m().maxBarkPen.toFixed(2)} / ${m().maxPreyPen.toFixed(2)} m`, ok: () => m().maxSelfPen < 0.04 && m().maxBarkPen < 0.04 && m().maxPreyPen < 0.04 },
+      { kind: 'read', id: 'wet', lbl: 'Wet / squeeze', get: () => `${m().wetMean.toFixed(2)} · sq ${m().squeeze.toFixed(2)}` },
+      { kind: 'read', id: 'roam', lbl: 'Free roam', get: () => { const r = roam.state(); return r.enabled ? `snake ${r.snake} · croc ${r.croc} · phen ${r.phen}` : 'off'; } },
+      { kind: 'toggle', id: 'overlay', lbl: 'Compact telemetry overlay in play', sub: 'Perf, stretch, penetration and free roam, top right', get: () => !!menu?.overlayOn, set: (v) => menu?.setOverlay(v) },
+      { kind: 'h', lbl: 'Capture' },
+      { kind: 'btns', buttons: [
+        { id: 'copycam', lbl: 'Copy camera', sub: 'orbit JSON to clipboard', act: () => { copyCam(); } },
+        { id: 'png', lbl: 'Save PNG', sub: 'current frame', act: () => { savePng(); } },
+      ] },
+    ] },
+  ];
+}
 menu = new Menu({
   root: ui, canvas, test: TEST,
   scenarios: SCENARIOS.map((s) => ({ id: s.id, lbl: s.lbl })),
@@ -947,64 +893,8 @@ menu = new Menu({
   setVolume: (v) => sound.setVolume(v),
   muted: () => sound.muted,
   setMuted: (m) => sound.setMuted(m),
-  labOpen: () => ui.classList.contains('lab-open'),
-  setLab: (open) => ui.classList.toggle('lab-open', open),
-});
-$('#btn-struggle').addEventListener('click', () => {
-  if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
-  prey.triggerStruggle();
-});
-$('#btn-focus-head').addEventListener('click', () => { activePreset = 'C1_macro'; focusHead(1.12, 0.07, 1.16, 34); refreshUI(); });
-$('#btn-play').addEventListener('click', () => { paused = !paused; refreshUI(); });
-$('#btn-step-back').addEventListener('click', stepBackFrame);
-$('#btn-step-fwd').addEventListener('click', stepForwardFrame);
-$('#btn-reset').addEventListener('click', () => applyScenario(serpent.scenario, true));
-$$('[data-spd]').forEach((b) => b.addEventListener('click', () => {
-  simSpeed = parseFloat(b.dataset.spd!);
-  $$('[data-spd]').forEach((el) => el.classList.toggle('on', el === b));
-}));
-$$('[data-seek]').forEach((b) => b.addEventListener('click', () => {
-  if (serpent.scenario !== 'ambush_hunt') applyScenario('ambush_hunt', true);
-  seekToTime(parseFloat(b.dataset.seek!));
-}));
-($('#r-scrub') as HTMLInputElement).addEventListener('change', (e) => {
-  seekToTime(parseFloat((e.target as HTMLInputElement).value));
-});
-$('#btn-light').addEventListener('click', () => { applyLighting(lightMode === 'forest' ? 'studio' : 'forest'); refreshUI(); });
-$('#btn-water').addEventListener('click', () => { waterOn = !waterOn; refreshUI(); });
-$('#btn-gizmo').addEventListener('click', () => {
-  showGizmos = !showGizmos;
-  gizmoGroup.visible = showGizmos;
-  serpent.gizmos.visible = showGizmos;
-  refreshUI();
-});
-
-($('#r-jaw') as HTMLInputElement).addEventListener('input', (e) => {
-  serpent.jawOverride = parseFloat((e.target as HTMLInputElement).value);
-  $('#v-jaw').textContent = `${serpent.jawOverride.toFixed(2)} rad`;
-  serpent.refreshHead();
-});
-($('#r-dof') as HTMLInputElement).addEventListener('input', (e) => {
-  dofStrength = parseFloat((e.target as HTMLInputElement).value);
-  $('#v-dof').textContent = dofStrength.toFixed(2);
-});
-($('#r-az') as HTMLInputElement).addEventListener('input', (e) => { applySunAzimuth(parseFloat((e.target as HTMLInputElement).value)); $('#v-az').textContent = `${sunAzDeg}°`; });
-($('#r-brk') as HTMLInputElement).addEventListener('input', (e) => { sunBreak = parseFloat((e.target as HTMLInputElement).value); $('#v-brk').textContent = sunBreak.toFixed(2); });
-($('#r-mist') as HTMLInputElement).addEventListener('input', (e) => { mistDens = parseFloat((e.target as HTMLInputElement).value); $('#v-mist').textContent = mistDens.toFixed(3); });
-($('#r-flow') as HTMLInputElement).addEventListener('input', (e) => { riverFlow = parseFloat((e.target as HTMLInputElement).value); $('#v-flow').textContent = `${riverFlow.toFixed(1)}×`; });
-
-$('#btn-copy-cam').addEventListener('click', () => {
-  const f = camFocus.toArray().map((n) => +n.toFixed(2));
-  navigator.clipboard?.writeText(JSON.stringify({ target: f, yaw: +orbit.yaw.toFixed(3), pitch: +orbit.pitch.toFixed(3), dist: +orbit.dist.toFixed(2), fov: orbit.fov })).catch(() => {});
-  $('#btn-copy-cam').textContent = 'Copied!';
-  setTimeout(() => { $('#btn-copy-cam').textContent = 'Copy Cam'; }, 1200);
-});
-$('#btn-snap-png').addEventListener('click', () => {
-  drawFrame(1 / 60);
-  const a = document.createElement('a');
-  a.download = `serpent_lab_${serpent.scenario}_${activePreset}.png`;
-  a.href = canvas.toDataURL('image/png');
-  a.click();
+  lab: labTabs(),
+  overlayReads: ['perf', 'seg', 'pen', 'roam'],
 });
 
 /** Default viewpoint: left bank above the E1 clearing, looking across to the cypress and the river. */
@@ -1055,35 +945,10 @@ function setWalk(on: boolean, atSpawn = false) {
   refreshUI();
 }
 
-function refreshUI() {
-  $$('[data-sc]').forEach((b) => b.classList.toggle('on', b.dataset.sc === serpent.scenario));
-  $$('[data-cam]').forEach((b) => b.classList.toggle('on', b.dataset.cam === activePreset));
-  $$('[data-shade]').forEach((b) => b.classList.toggle('on', b.dataset.shade === shadeMode));
-  $('#btn-play').textContent = paused ? 'Play' : 'Pause';
-  $('#btn-play').classList.toggle('on', paused);
-  $('#btn-light').textContent = lightMode === 'forest' ? 'Forest' : 'Studio';
-  $('#btn-light').classList.toggle('on', lightMode === 'studio');
-  $('#btn-water').textContent = `River: ${waterOn ? 'On' : 'Off'}`;
-  $('#btn-water').classList.toggle('on', waterOn);
-  $('#btn-gizmo').classList.toggle('on', showGizmos);
-  $('#t-sc').textContent = serpent.metrics.huntStage ? `hunt · ${serpent.metrics.huntStage}` : serpent.scenario;
-  $('#hunt-beats').style.display = serpent.scenario === 'ambush_hunt' ? 'flex' : 'none';
-}
+/** (the old rail mirrored state here; the menu reads it live now) */
+function refreshUI() { /* no-op */ }
 
-function updateTelemetry() {
-  if (ui.classList.contains('clean')) return;
-  const m = serpent.metrics;
-  $('#t-perf').textContent = `${perfMs.toFixed(1)} ms · ${R.stats.calls} dc · ${(R.stats.tris / 1000).toFixed(0)}k △`;
-  $('#t-sc').textContent = m.huntStage ? `hunt · ${m.huntStage}` : m.scenario;
-  $('#t-seg').textContent = `${m.maxSegRatio.toFixed(3)}×`;
-  $('#t-seg').style.color = m.maxSegRatio <= 1.04 ? '#7ef0a8' : '#ff7a68';
-  $('#t-pen').textContent = `${m.maxSelfPen.toFixed(2)}/${m.maxBarkPen.toFixed(2)}/${m.maxPreyPen.toFixed(2)}m`;
-  $('#t-pen').style.color = (m.maxSelfPen < 0.04 && m.maxBarkPen < 0.04 && m.maxPreyPen < 0.04) ? '#7ef0a8' : '#ff7a68';
-  $('#t-wet').textContent = `${m.wetMean.toFixed(2)} · sq ${m.squeeze.toFixed(2)}`;
-  $('#t-clock').textContent = `t=${simTime.toFixed(2)}s · f=${frameNum}`;
-  const scrub = $('#r-scrub') as HTMLInputElement;
-  if (document.activeElement !== scrub) scrub.value = String(Math.min(12, simTime));
-}
+
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -1112,6 +977,7 @@ function loop(now: number) {
   last = now;
   if (!paused) stepSim(dt * simSpeed);
   drawFrame(paused ? 1 / 60 : dt * simSpeed);
+  menu?.tick(dt);
   menu?.updateHud(walker.active ? (roam.enabled ? 'On foot · free roam' : 'On foot') : (SCENARIOS.find((s) => s.id === serpent.scenario)?.lbl ?? serpent.scenario) + (paused ? ' · paused' : ''));
   if (!TEST) requestAnimationFrame(loop);
 }
@@ -1128,10 +994,6 @@ const labApi = {
   triggerStruggle() { prey.triggerStruggle(); },
   setJaw(rad: number) {
     serpent.jawOverride = rad;
-    const el = $('#r-jaw') as HTMLInputElement | null;
-    if (el) el.value = String(rad);
-    const vEl = $('#v-jaw');
-    if (vEl) vEl.textContent = `${rad.toFixed(2)} rad`;
     serpent.refreshHead();
     drawFrame(1 / 60);
   },
@@ -1190,6 +1052,8 @@ const labApi = {
     return { ...walker.state(), pen: +pen.toFixed(4), minEye, maxEye, maxDepth, swamSec: +(swam / 60).toFixed(2), minEyeWater, maxFeetY };
   },
   walkState() { return walker.state(); },
+  copyCam() { return copyCam(); },
+  savePng() { return savePng(); },
   /** free roam on / off (null = leave); returns the behaviour state */
   freeRoam(on: boolean | null = null) { if (on !== null) setFreeRoam(on); return roam.state(); },
   groundAt(x: number, z: number) { return +gorge.heightAt(x, z).toFixed(3); },
@@ -1290,6 +1154,11 @@ const labApi = {
     let black = 0;
     for (let i = 0; i < buf.length; i += 16) if (buf[i] < 2 && buf[i + 1] < 2 && buf[i + 2] < 2) black++;
     return black;
+  },
+  /** item 8: the values every Lab tools control drives (menu_check reads them back) */
+  labVals() {
+    return { shade: shadeMode, light: lightMode, water: waterOn, gizmos: showGizmos, dof: dofStrength, az: sunAzDeg, brk: sunBreak, mist: mistDens, flow: riverFlow,
+      speed: simSpeed, t: simTime, frame: frameNum, paused, scenario: serpent.scenario, jaw: serpent.jawOverride ?? null, preset: activePreset, roam: roam.enabled };
   },
   state() {
     return {

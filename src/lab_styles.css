@@ -24,134 +24,10 @@ html, body {
 #lab-ui { position: fixed; inset: 0; pointer-events: none; }
 #lab-ui.clean { display: none; }
 
-.lab-rail {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  bottom: 78px;
-  width: 296px;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 12px 13px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
-  overflow-y: auto;
-  pointer-events: auto;
-}
-.lab-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 7px;
-}
-.lab-head h1 {
-  margin: 0;
-  font: 800 14px/1 var(--display);
-  letter-spacing: .12em;
-  text-transform: uppercase;
-}
-.lab-head span {
-  color: var(--mist);
-  font-size: 9.5px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-}
-.lab-sec {
-  display: grid;
-  gap: 5px;
-  padding-bottom: 5px;
-  border-bottom: 1px solid rgba(232, 237, 230, 0.06);
-}
-.lab-sec:last-child { border-bottom: 0; padding-bottom: 0; }
-.lab-lbl {
-  font-size: 9.5px;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-  color: var(--mist);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.lab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.lab-grid.tri { grid-template-columns: 1fr 1fr 1fr; }
-.lab-grid.quad { grid-template-columns: repeat(4, 1fr); }
-.lab-btn {
-  all: unset;
-  cursor: pointer;
-  padding: 5px 6px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--ink);
-  font-size: 9.5px;
-  letter-spacing: .07em;
-  text-transform: uppercase;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: border-color .12s, background .12s, color .12s;
-}
-.lab-btn:hover { border-color: rgba(232, 237, 230, 0.42); background: rgba(255, 255, 255, 0.08); }
-.lab-btn.on { border-color: var(--signal); background: rgba(201, 104, 50, 0.28); color: #fff; }
-.lab-btn.alt.on { border-color: var(--moss); background: rgba(92, 138, 88, 0.28); color: #fff; }
-.lab-btn.amber.on { border-color: var(--amber); background: rgba(212, 155, 66, 0.26); color: #fff; }
-.lab-slider { display: grid; gap: 2px; }
-.lab-slider input[type="range"] { width: 100%; accent-color: var(--moss); margin: 0; height: 14px; }
-.lab-slider.amber input[type="range"] { accent-color: var(--amber); }
-
-.lab-bar {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  height: 54px;
-  padding: 0 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: auto;
-}
-.lab-bar .sep { width: 1px; height: 24px; background: var(--line); flex-shrink: 0; }
-.lab-clock { margin-left: auto; font-size: 11px; color: var(--mist); white-space: nowrap; }
-.lab-hint {
-  position: absolute;
-  bottom: 72px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 3px 10px;
-  background: rgba(8, 13, 10, 0.72);
-  border: 1px solid rgba(232, 237, 230, 0.1);
-  color: var(--mist);
-  font-size: 9.5px;
-  letter-spacing: .08em;
-  white-space: nowrap;
-}
-.lab-tel {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 246px;
-  padding: 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
-  display: grid;
-  gap: 5px;
-  pointer-events: auto;
-}
-.lab-tel .kv { display: flex; justify-content: space-between; font-size: 10.5px; }
-.lab-tel .kv span { color: var(--mist); }
-.lab-tel .kv b { color: var(--ink); font-weight: 600; }
-.lab-tel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px; }
+/* pass 3 item 8: the studio rail (.lab-rail), timeline (.lab-bar), key hint (.lab-hint) and telemetry box (.lab-tel)
+   are gone; their controls are in the pause menu's Lab tools (src/ui/menu.css). */
 
 /* ---------------------------------------------------------------- Walk mode (street-view camera) */
-#lab-ui.walking .lab-rail, #lab-ui.walking .lab-tel, #lab-ui.walking .lab-bar, #lab-ui.walking .lab-hint { display: none; }
 .walk-hud { display: none; }
 #lab-ui.walking .walk-hud { display: block; }
 .walk-hint {
@@ -161,22 +37,8 @@ html, body {
 }
 .walk-hint b { color: var(--amber); font-weight: 600; }
 .walk-hint.fade { opacity: 0; }
-.walk-exit {
-  position: absolute; top: 14px; right: 14px; pointer-events: auto;
-}
 .walk-dot {
   position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
   background: rgba(232, 237, 230, 0.55); box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
 }
 #c.walk { cursor: crosshair; }
-.walk-gear { position: absolute; top: 14px; right: 128px; pointer-events: auto; }
-.walk-set {
-  display: none; position: absolute; top: 52px; right: 14px; width: 248px; padding: 12px 14px; gap: 10px;
-  background: rgba(8, 13, 10, 0.78); border: 1px solid var(--line); backdrop-filter: blur(10px); pointer-events: auto;
-  color: var(--ink); font-size: 11px; letter-spacing: .04em;
-}
-.walk-set.open { display: grid; }
-.walk-set label { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
-.walk-set label input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--amber); }
-.walk-set label output { grid-row: 1; grid-column: 2; color: var(--amber); font-variant-numeric: tabular-nums; }
-.walk-set label.chk { display: flex; gap: 8px; }

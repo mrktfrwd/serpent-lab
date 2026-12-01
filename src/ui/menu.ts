@@ -3,7 +3,10 @@
  *
  * In play only a minimal HUD shows (wordmark + mode chip top-left, a Menu pill top-right, transient toasts). Esc or P
  * (or the gamepad Start button) opens a full pause menu: Resume, Scenarios, Walk / Explore, Settings (quality, audio,
- * controls, sensitivity), Help, and Lab tools (the old studio rail / telemetry / timeline, still all there).
+ * controls, sensitivity), Help, and Lab tools.
+ * Pass 3 item 8: the old left studio rail, telemetry box and timeline bar are gone; every control they had lives in
+ * Lab tools sub-panes (Shading, Optics, Sim, Telemetry), duplicates of other panes dropped, plus an optional compact
+ * telemetry overlay for play. Backquote opens Lab tools.
  * Pointer lock: losing the lock in walk mode (the browser eats Esc) opens the menu; Resume re-locks (a user gesture).
  * Keyboard: arrows / Tab move focus, Enter / Space activate, Left / Right hop between the nav and the pane, Esc / P
  * resume. Gamepad: D-pad / left stick move focus, A activates, B backs out / resumes, Start toggles.
@@ -11,6 +14,14 @@
 import './menu.css';
 
 export type Quality = 'low' | 'medium' | 'high';
+export interface LabButton { id: string; lbl: string; sub?: string; act(): void; on?(): boolean; label?(): string }
+export type LabItem =
+  | { kind: 'h'; lbl: string; note?: string }
+  | { kind: 'btns'; seg?: boolean; buttons: LabButton[] }
+  | { kind: 'range'; id: string; lbl: string; min: number; max: number; step: number; get(): number; set(v: number): void; fmt(v: number): string; live?: boolean }
+  | { kind: 'toggle'; id: string; lbl: string; sub?: string; get(): boolean; set(v: boolean): void }
+  | { kind: 'read'; id: string; lbl: string; get(): string; ok?(): boolean | null };
+export interface LabTab { id: string; lbl: string; hint: string; items: LabItem[] }
 export interface MenuDeps {
   root: HTMLElement;
   canvas: HTMLCanvasElement;
@@ -36,8 +47,10 @@ export interface MenuDeps {
   setVolume(v: number): void;
   muted(): boolean;
   setMuted(m: boolean): void;
-  labOpen(): boolean;
-  setLab(open: boolean): void;
+  /** Lab tools sub-panes (everything the old studio rail / telemetry / timeline had) */
+  lab: LabTab[];
+  /** read ids shown in the compact in-play telemetry overlay */
+  overlayReads: string[];
   freeRoam?: () => boolean;
   setFreeRoam?: (on: boolean) => void;
 }
@@ -48,13 +61,12 @@ const SECTIONS: { id: Section; lbl: string; hint: string }[] = [
   { id: 'walk', lbl: 'Walk / Explore', hint: 'On foot in the gorge' },
   { id: 'settings', lbl: 'Settings', hint: 'Quality, audio, controls' },
   { id: 'help', lbl: 'Help', hint: 'Keys and gamepad' },
-  { id: 'lab', lbl: 'Lab tools', hint: 'Studio rail, telemetry, timeline' },
+  { id: 'lab', lbl: 'Lab tools', hint: 'Shading, optics, sim, telemetry' },
 ];
 
 export class Menu {
   open = false;
   private section: Section = 'scenarios';
-  private wasPaused = false;
   private relockOnResume = false;
   private ignoreLockLoss = false;
   private hud!: HTMLElement;
@@ -63,6 +75,11 @@ export class Menu {
   private toastT = 0;
   private el!: HTMLElement;
   private pane!: HTMLElement;
+  private labTab = '';
+  private overlay!: HTMLElement;
+  overlayOn = false;
+  /** the sim's paused state to go back to on Resume (the menu holds the sim paused while it is open) */
+  resumePaused = false;
   private gp = { up: false, down: false, left: false, right: false, a: false, b: false, start: false, ly: 0 };
   private gpRepeat = 0;
 
@@ -85,10 +102,14 @@ export class Menu {
     this.hud.innerHTML = `
       <div class="hud-brand"><b>Serpent Lab</b><span class="hud-chip" id="hud-chip"></span></div>
       <button class="hud-menu" id="hud-menu" title="Menu (Esc / P)"><span class="hud-burger"></span>Menu<kbd>Esc</kbd></button>
-      <div class="hud-toast" id="hud-toast"></div>`;
+      <div class="hud-toast" id="hud-toast"></div>
+      <div class="hud-tel" id="hud-tel"></div>`;
     r.appendChild(this.hud);
     this.chip = this.hud.querySelector('#hud-chip')!;
     this.toastEl = this.hud.querySelector('#hud-toast')!;
+    this.overlay = this.hud.querySelector('#hud-tel')!;
+    this.labTab = this.d.lab[0]?.id ?? '';
+    if (!this.d.test) { try { this.setOverlay(localStorage.getItem('serpent-lab.tel-overlay') === '1'); } catch { /* private mode */ } }
     this.hud.querySelector('#hud-menu')!.addEventListener('click', () => this.show());
 
     this.el = document.createElement('div');
@@ -177,18 +198,103 @@ export class Menu {
           ${row('L stick', 'move · L3 run')}${row('R stick', 'look')}${row('A', 'jump · select')}${row('B', 'crouch / duck · back')}${row('LB / RB', 'lens')}${row('Start', 'menu')}
         </div></div>`;
     } else {
-      const on = d.labOpen();
-      p.innerHTML = `<h2>Lab tools</h2><p class="pm-sub">The studio rail (scenarios, bible views, shading, optics), live telemetry and the timeline scrubber.</p>
-        <div class="pm-row">${btn('data-act="lab"', on ? 'Hide lab tools' : 'Show lab tools', on, 'toggle with `')}</div>`;
-      p.querySelector('[data-act=lab]')!.addEventListener('click', () => { d.setLab(!d.labOpen()); this.hide(false); });
+      this.renderLab();
     }
+  }
+
+  private renderLab() {
+    const p = this.pane, tabs = this.d.lab;
+    const tab = tabs.find((t) => t.id === this.labTab) ?? tabs[0];
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const item = (it: LabItem): string => {
+      switch (it.kind) {
+        case 'h': return `<h3>${esc(it.lbl)}</h3>${it.note ? `<p class="pm-sub">${esc(it.note)}</p>` : ''}`;
+        case 'btns': return `<div class="${it.seg ? 'pm-seg' : 'pm-grid sm lab'}">${it.buttons.map((b) =>
+          `<button class="pm-btn${b.on?.() ? ' on' : ''}" id="lb-${b.id}">${esc(b.label?.() ?? b.lbl)}${b.sub ? `<small>${esc(b.sub)}</small>` : ''}</button>`).join('')}</div>`;
+        case 'range': return `<label class="pm-sl">${esc(it.lbl)}<output id="lo-${it.id}">${esc(it.fmt(it.get()))}</output><input type="range" id="lr-${it.id}" min="${it.min}" max="${it.max}" step="${it.step}" value="${it.get()}"></label>`;
+        case 'toggle': return `<label class="pm-tog"><input type="checkbox" id="lt-${it.id}" ${it.get() ? 'checked' : ''}><span></span>${esc(it.lbl)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</label>`;
+        case 'read': return `<div class="pm-kv tel"><span>${esc(it.lbl)}</span><b id="lv-${it.id}"></b></div>`;
+      }
+    };
+    p.innerHTML = `<h2>Lab tools</h2><p class="pm-sub">${esc(tab?.hint ?? '')}</p>
+      <div class="pm-tabs" role="tablist">${tabs.map((t) => `<button class="pm-btn${t === tab ? ' on' : ''}" role="tab" data-lt="${t.id}">${esc(t.lbl)}</button>`).join('')}</div>
+      <div class="pm-lab">${tab ? tab.items.map(item).join('') : ''}</div>`;
+    p.querySelectorAll<HTMLElement>('[data-lt]').forEach((b) => b.addEventListener('click', () => {
+      this.labTab = b.dataset.lt!; this.renderLab(); p.querySelector<HTMLElement>(`[data-lt=${this.labTab}]`)?.focus();
+    }));
+    for (const it of tab?.items ?? []) {
+      if (it.kind === 'btns') for (const b of it.buttons) p.querySelector(`#lb-${b.id}`)!.addEventListener('click', () => { b.act(); this.tickLab(); });
+      else if (it.kind === 'range') {
+        const i = p.querySelector<HTMLInputElement>(`#lr-${it.id}`)!, o = p.querySelector<HTMLElement>(`#lo-${it.id}`)!;
+        i.addEventListener('input', () => { it.set(+i.value); o.textContent = it.fmt(+i.value); });
+      } else if (it.kind === 'toggle') {
+        const i = p.querySelector<HTMLInputElement>(`#lt-${it.id}`)!;
+        i.addEventListener('change', () => { it.set(i.checked); this.tickLab(); });
+      }
+    }
+    this.tickLab();
+  }
+
+  /** compact in-play telemetry overlay (Lab tools > Telemetry) */
+  setOverlay(on: boolean) {
+    this.overlayOn = on;
+    this.overlay.classList.toggle('show', on);
+    if (on) { this.overlayT = 0.25; this.drawOverlay(); }
+    if (!this.d.test) { try { localStorage.setItem('serpent-lab.tel-overlay', on ? '1' : '0'); } catch { /* private mode */ } }
+  }
+
+  private reads(): Map<string, Extract<LabItem, { kind: 'read' }>> {
+    const m = new Map<string, Extract<LabItem, { kind: 'read' }>>();
+    for (const t of this.d.lab) for (const it of t.items) if (it.kind === 'read') m.set(it.id, it);
+    return m;
+  }
+
+  /** live values in the open Lab pane: readouts, button states / labels, externally driven sliders */
+  private tickLab() {
+    if (!this.open || this.section !== 'lab') return;
+    const tab = this.d.lab.find((t) => t.id === this.labTab) ?? this.d.lab[0];
+    for (const it of tab?.items ?? []) {
+      if (it.kind === 'read') {
+        const el = this.pane.querySelector<HTMLElement>(`#lv-${it.id}`); if (!el) continue;
+        const v = it.get(); if (el.textContent !== v) el.textContent = v;
+        const ok = it.ok?.(); el.classList.toggle('ok', ok === true); el.classList.toggle('bad', ok === false);
+      } else if (it.kind === 'btns') {
+        for (const b of it.buttons) {
+          const el = this.pane.querySelector<HTMLElement>(`#lb-${b.id}`); if (!el) continue;
+          if (b.on) el.classList.toggle('on', b.on());
+          if (b.label) { const t = b.label(); if (el.firstChild && el.firstChild.textContent !== t) el.firstChild.textContent = t; }
+        }
+      } else if (it.kind === 'range' && it.live) {
+        const i = this.pane.querySelector<HTMLInputElement>(`#lr-${it.id}`);
+        if (i && document.activeElement !== i) { i.value = String(it.get()); this.pane.querySelector<HTMLElement>(`#lo-${it.id}`)!.textContent = it.fmt(it.get()); }
+      } else if (it.kind === 'toggle') {
+        const i = this.pane.querySelector<HTMLInputElement>(`#lt-${it.id}`); if (i) i.checked = it.get();
+      }
+    }
+  }
+
+  private overlayT = 0;
+  /** per frame (from the render loop): open Lab pane values + the compact overlay (4 Hz) */
+  tick(dt: number) {
+    this.tickLab();
+    if (!this.overlayOn || this.open) return;
+    this.overlayT -= dt;
+    if (this.overlayT > 0) return;
+    this.overlayT = 0.25;
+    this.drawOverlay();
+  }
+
+  private drawOverlay() {
+    const R = this.reads();
+    this.overlay.innerHTML = this.d.overlayReads.map((id) => { const r = R.get(id); if (!r) return '';
+      const ok = r.ok?.(); return `<div><span>${r.lbl}</span><b class="${ok === true ? 'ok' : ok === false ? 'bad' : ''}">${r.get()}</b></div>`; }).join('');
   }
 
   // ------------------------------------------------------------------ open / close
   show(section?: Section) {
     if (this.open) { if (section) this.go(section); return; }
     this.open = true;
-    this.wasPaused = this.d.paused();
+    this.resumePaused = this.d.paused();
     this.d.setPaused(true);
     this.relockOnResume = this.d.walking();
     if (document.pointerLockElement) { this.ignoreLockLoss = true; document.exitPointerLock(); }
@@ -203,7 +309,7 @@ export class Menu {
     this.open = false;
     this.el.classList.remove('open');
     this.d.root.classList.remove('menu-open');
-    this.d.setPaused(resume ? this.wasPaused : false);
+    this.d.setPaused(resume ? this.resumePaused : false);
     (document.activeElement as HTMLElement | null)?.blur?.();
     if (this.d.walking() && !this.d.test && (resume || this.relockOnResume)) {
       try { const pr = (this.d.canvas.requestPointerLock as () => Promise<void> | void).call(this.d.canvas); (pr as Promise<void> | undefined)?.catch?.(() => { /* lock cooldown: click to look */ }); } catch { /* unsupported */ }
@@ -244,7 +350,8 @@ export class Menu {
       this.toggle();
       return;
     }
-    if (e.code === 'Backquote' && !this.open) { e.preventDefault(); this.d.setLab(!this.d.labOpen()); return; }
+    // backquote (the old rail's key) opens Lab tools in the menu
+    if (e.code === 'Backquote') { e.preventDefault(); e.stopImmediatePropagation(); if (this.open && this.section === 'lab') this.hide(); else this.show('lab'); return; }
     if (!this.open) return;
     // the menu owns the keyboard while open (no walking / sim hotkeys underneath)
     const t = e.target as HTMLElement, range = t instanceof HTMLInputElement && t.type === 'range';
