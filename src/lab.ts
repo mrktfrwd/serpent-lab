@@ -32,6 +32,7 @@ import { Walker } from './walk';
 import { Soundscape } from './audio';
 import { OrbWebs, type WebSpec } from './world/orb_web';
 import { installShadowCascade } from './core/cascade';
+import { Menu, type Quality } from './ui/menu';
 installShadowCascade();   // near + far sun shadow cascades (before any material compiles)
 
 const ENV_SKY_MEAN = 0.22;
@@ -293,6 +294,8 @@ let lightMode: LightMode = 'forest';
 let waterOn = true;
 let showGizmos = false;
 let paused = false;
+/** pass 3: pause menu / HUD (created with the UI below; declared here so drawFrame can test it before then) */
+let menu: Menu | undefined;
 let simSpeed = 1.0;
 let sunAzDeg = 0;
 let sunBreak = 0.92;
@@ -483,7 +486,6 @@ const camFocus = new Vector3();
 const qOverride: { rays?: number; refl?: number; sheet?: number; mist?: number } = {};
 const _c3 = new Vector3();
 let walkFocusTarget = 6;
-let gpStartWas = false;
 const _shF = new Vector3(), _shR = new Vector3(), _shU = new Vector3();
 /** Fit a frustum (half-size `half`, centred on `c`) to a shadow light, texel-quantised against shimmer. */
 function fitShadow(light: DirectionalLight, half: number, c: Vector3) {
@@ -533,12 +535,10 @@ function drawFrame(dt: number) {
     orbit.target.lerp(_phenT, Math.min(1, dt * 3.5));
   }
   // gamepad: Start toggles walk mode; sticks drive the walker
-  const gp = Array.from(navigator.getGamepads?.() ?? []).find((g) => g && g.connected && g.mapping === 'standard');
-  const startDown = !!gp?.buttons[9]?.pressed;
-  if (startDown && !gpStartWas) setWalk(!walker.active);
-  gpStartWas = startDown;
+  // gamepad Start opens / closes the pause menu; while it is open the pad drives the menu, not the walker
+  const padInMenu = menu ? menu.pollGamepad(dt) : false;
   if (walker.active) {
-    if (!walker.pollGamepad(dt) && touch.stick < 0) { walker.analog.f = walker.analog.s = walker.analog.lookX = walker.analog.lookY = 0; }
+    if ((padInMenu || !walker.pollGamepad(dt)) && touch.stick < 0) { walker.analog.f = walker.analog.s = walker.analog.lookX = walker.analog.lookY = 0; }
     walker.update(dt);
     walker.dir(_wDir);
     camera.position.copy(walker.eye);
@@ -644,7 +644,7 @@ function touchDown(e: PointerEvent) {
 canvas.addEventListener('pointerdown', (e) => {
   if (walker.active && e.pointerType === 'touch') { touchDown(e); return; }
   if (walker.active) {
-    if (!TEST && e.button === 0 && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+    if (!TEST && e.button === 0 && document.pointerLockElement !== canvas) { try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* lock cooldown after Esc */ }); } catch { /* unsupported */ } }
     dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
     return;
   }
@@ -715,6 +715,7 @@ window.addEventListener('keyup', (e) => { if (walker.active && WALK_KEYS.has(e.c
 window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
+  if (menu?.open) return;   // the pause menu owns the keyboard
   if (e.code === 'KeyV') { setWalk(!walker.active); return; }
   if (e.code === 'KeyM') { sound.setMuted(!sound.muted); return; }
   if (walker.active && WALK_KEYS.has(e.code)) { e.preventDefault(); walker.key(e.code, true); return; }
@@ -811,7 +812,7 @@ ui.innerHTML = `
       <label>Lens (vertical FOV) <input type="range" id="ws-fov" min="20" max="75" step="1"><output id="ws-fov-o"></output></label>
       <label class="chk"><input type="checkbox" id="ws-inv"> Invert look</label>
     </div>
-    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>C</b> crouch · <b>Q</b> duck / dive · <b>Scroll</b> lens · <b>M</b> sound · <b>Esc</b> release · <b>V</b> exit</div>
+    <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>C</b> crouch · <b>Q</b> duck / dive · <b>Scroll</b> lens · <b>M</b> sound · <b>Esc</b> menu · <b>V</b> exit</div>
   </div>
   <div class="lab-hint">V: Walk · M: Sound · Drag: Orbit · Shift+Click: Scent Lure · Space: Pause · F: Strike · S: Prey Struggle · G: Gizmos · W: River · H: Hide HUD</div>
   <aside class="lab-tel">
@@ -878,6 +879,48 @@ $('#btn-walk-exit').addEventListener('click', () => setWalk(false));
   inv.checked = walker.settings.invertY;
   inv.addEventListener('change', () => { walker.settings.invertY = inv.checked; save(); });
 }
+// pass 3 item 6: minimal HUD + pause menu (Esc / P / gamepad Start); the studio rail etc. are its 'Lab tools'
+const QUALITY_KEY = 'serpent-lab.quality';
+let quality: Quality = 'high';
+function setQuality(q: Quality) {
+  quality = q;
+  R.scale = q === 'low' ? 0.67 : q === 'medium' ? 0.85 : 1;
+  R.ao = q === 'low' ? 0 : 0.95;
+  R.contact = q === 'low' ? 0 : 0.62;
+  resize();
+  if (!TEST) try { localStorage.setItem(QUALITY_KEY, q); } catch { /* private mode */ }
+}
+const walkSpawns = (): Record<string, { x: number; z: number; yaw: number }> => ({
+  gorge: { x: WALK_SPAWN.x, z: WALK_SPAWN.z, yaw: Math.atan2(-(WALK_SPAWN.look.x - WALK_SPAWN.x), -(WALK_SPAWN.look.z - WALK_SPAWN.z)) },
+  falls: (() => { const b = fallsWorld(RAMP.a1, RAMP.c), P = fallsWorld(3, 0); return { x: b.x, z: b.z, yaw: Math.atan2(-(P.x - b.x), -(P.z - b.z)) }; })(),
+  valley: { x: -66, z: 55, yaw: 1.5 },
+});
+menu = new Menu({
+  root: ui, canvas, test: TEST,
+  scenarios: SCENARIOS.map((s) => ({ id: s.id, lbl: s.lbl })),
+  presets: PRESET_LIST.map(([id, c]) => ({ id, lbl: c.lbl })),
+  currentScenario: () => serpent.scenario,
+  pickScenario: (id) => applyScenario(id as SerpentScenario, true),
+  pickPreset: (id) => applyPreset(id as CamPresetId),
+  walking: () => walker.active,
+  setWalk: (on) => setWalk(on),
+  spawns: [{ id: 'gorge', lbl: 'Gorge bank (snake bough)' }, { id: 'falls', lbl: 'Falls pool shore' }, { id: 'valley', lbl: 'Lower valley island' }],
+  spawn: (id) => { const sp = walkSpawns()[id]; if (!walker.active) setWalk(true, true); walker.place(sp.x, sp.z, sp.yaw, -0.05); },
+  paused: () => paused,
+  setPaused: (p) => { paused = p; if (p) walker.clearKeys(); refreshUI(); },
+  walkSettings: walker.settings,
+  getFov: () => walker.fov,
+  setFov: (v) => { walker.fov = v; },
+  saveWalk: () => { try { localStorage.setItem('serpent-lab.walk-settings', JSON.stringify(walker.settings)); } catch { /* private mode */ } },
+  quality: () => quality,
+  setQuality,
+  volume: () => sound.volume,
+  setVolume: (v) => sound.setVolume(v),
+  muted: () => sound.muted,
+  setMuted: (m) => sound.setMuted(m),
+  labOpen: () => ui.classList.contains('lab-open'),
+  setLab: (open) => ui.classList.toggle('lab-open', open),
+});
 $('#btn-struggle').addEventListener('click', () => {
   if (serpent.scenario !== 'prey_constriction') applyScenario('prey_constriction', true);
   prey.triggerStruggle();
@@ -1022,6 +1065,7 @@ function resize() {
 }
 addEventListener('resize', resize);
 resize();
+if (!TEST) { try { const q = localStorage.getItem(QUALITY_KEY) as Quality | null; if (q === 'low' || q === 'medium') setQuality(q); } catch { /* private mode */ } }
 applyLighting('forest');
 // Warm-up: compile every scenario's programs (croc skin/head, Phenacodus coat + fur shells, splashes, their shadow
 // variants) and JIT its code paths once at load, so the first switch into a scenario no longer hitches (was 30-70 ms).
@@ -1039,6 +1083,7 @@ function loop(now: number) {
   last = now;
   if (!paused) stepSim(dt * simSpeed);
   drawFrame(paused ? 1 / 60 : dt * simSpeed);
+  menu?.updateHud(walker.active ? 'On foot' : (SCENARIOS.find((s) => s.id === serpent.scenario)?.lbl ?? serpent.scenario) + (paused ? ' · paused' : ''));
   if (!TEST) requestAnimationFrame(loop);
 }
 if (!TEST) requestAnimationFrame((t) => { last = t; loop(t); });

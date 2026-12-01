@@ -51,7 +51,7 @@ export class Soundscape {
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     const ctx = this.ctx = new AC();
-    this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master = ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.8 * this.volume;
     this.muffle = ctx.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 18000; this.muffle.Q.value = 0.5;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3;
     this.muffle.connect(this.master).connect(comp).connect(ctx.destination);
@@ -107,9 +107,15 @@ export class Soundscape {
     }
   }
 
+  /** master volume 0..1 (pause-menu setting) */
+  volume = 1;
   setMuted(m: boolean) {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.08);
+    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.8 * this.volume, this.ctx.currentTime, 0.08);
+  }
+  setVolume(v: number) {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.ctx && !this.muted) this.master.gain.setTargetAtTime(0.8 * this.volume, this.ctx.currentTime, 0.05);
   }
 
   /** per frame. listener = eye, fwd = look dir; state of the walker and creatures */
