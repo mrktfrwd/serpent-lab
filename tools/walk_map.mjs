@@ -30,7 +30,7 @@ for (let s = 0; s < m.code.length; s++) {
 islands.sort((x, y) => y.m2 - x.m2);
 console.log('cut-off islands > 1 m2:', JSON.stringify(islands.slice(0, 12)));
 // overlay image (PPM), z up = north
-const W = m.nx, H = m.nz, col = [[20, 20, 20], [70, 200, 90], [230, 60, 60], [50, 110, 230], [240, 150, 40], [110, 190, 240]];
+const W = m.nx, H = m.nz, col = [[20, 20, 20], [70, 200, 90], [230, 60, 60], [50, 110, 230], [240, 150, 40], [110, 190, 240], [60, 60, 60]];
 const buf = Buffer.alloc(W * H * 3);
 for (let k = 0; k < H; k++) for (let i = 0; i < W; i++) { const c = col[m.code[k * W + i]]; const o = ((H - 1 - k) * W + i) * 3; buf[o] = c[0]; buf[o + 1] = c[1]; buf[o + 2] = c[2]; }
 const ppm = out.replace(/\.png$/, '.ppm');

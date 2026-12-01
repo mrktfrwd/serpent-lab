@@ -48,7 +48,7 @@ const SPEED_SWIM = 0.95, SPEED_SWIM_FAST = 1.4, JUMP_V = 3.5, G = 9.81;
 /** walkable area: the whole gorge set out to the forest on the walls (the closures past the river bends beyond) */
 const BOUNDS = { x0: -31, x1: 31, z0: -34, z1: 27 };
 /** the walkable set: the original rectangle plus the falls basin, its gully path and the lower river (falls_field) */
-const MAP = { x0: -62, x1: 31, z0: -34, z1: 54 };
+const MAP = { x0: -112, x1: 31, z0: -34, z1: 84 };
 const inBounds = (x: number, z: number) =>
   (x >= BOUNDS.x0 && x <= BOUNDS.x1 && z >= BOUNDS.z0 && z <= BOUNDS.z1) || fallsWalkable(x, z);
 

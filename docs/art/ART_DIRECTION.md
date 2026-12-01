@@ -89,3 +89,11 @@ Status of the animals in the Lab (30 Nov 2026):
 | *Phenacodus* | `docs/art/phenacodus/` (board + flow frames, PROMPTS.md) | top + scale-vs-human sheets, move into `fauna/` |
 | river bird | none found in docs | full fauna sheet set (or remove) |
 | turtles, dragonflies (pass 2) | — | removed in pass 3 (read as toys) |
+
+## Lower valley (pass 3, frames K1/K2)
+Past the point bar (a > 54) the corridor widens by 5 m into a valley floor: one wadeable channel that splits round a
+tree-fern / fern island (a 62..86) into two braided arms, grey gravel bars, and a fern-lined floodplain at the foot of
+the basalt walls. Build target is K2 (`frames/K2_valley_island_overview.jpg`); K1's horsetails are drawn like small
+conifers, so K1 is only used for the bar / water relationship. The walk set past a 54 is exactly the shaped valley
+floor (`valleyFloor().w > 0.25`), out to x -112. Terrain and river continue (non-walkable, no collider) to x -200 so
+no view down the valley runs out of ground. No new animals were added here: none has a bible yet (fauna rule).

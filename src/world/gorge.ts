@@ -19,7 +19,7 @@ import { riverCenterX, riverPerpDist, RIVER_HALF_WIDTH } from '../water/river';
 import { distToAnyTrail, distToTrail, trailBlocks } from './trails';
 import { buildUnderstory, frond } from './understory';
 import { gorgeHeightAt } from './terrain';
-import { fallsField, fallsLevel, fallsWorld, inFallsClearing, pointBar, POOL_W } from '../water/falls_field';
+import { corridorHalfWidth, FALLS_H, fallsField, fallsLevel, fallsLocal, fallsWorld, inFallsClearing, islandHalf, pointBar, POOL_W, valleyFloor } from '../water/falls_field';
 const POOL_RIM_C = POOL_W - 2.5;
 import { makeFallsLandform } from './falls';
 
@@ -403,7 +403,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   // basin (same 84/128 m grid so the seams share vertices; collides: the lower reach west of the basin is walkable)
   {
     const D = 84 / 128;
-    const ext = (x0: number, z0: number, nx: number, nz: number) => {
+    const ext = (x0: number, z0: number, nx: number, nz: number, collide = true) => {
       const g = new PlaneGeometry(nx * D, nz * D, nx, nz);
       g.rotateX(-Math.PI / 2);
       g.translate(x0 + nx * D / 2, 0, z0 + nz * D / 2);
@@ -413,10 +413,14 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
       const m = new Mesh(g, terrainMesh.material);
       m.receiveShadow = true;
       root.add(m);
-      collideParts.push(stripForBvh(g));   // pass 2: the lower reach (point bar, G1) is walkable now
+      if (collide) collideParts.push(stripForBvh(g));   // pass 2: the lower reach (point bar, G1) is walkable now
     };
     ext(-42 - 48 * D, 42, 48 + 128, 48);          // downstream strip, z 42 -> 73.5
     ext(-42 - 48 * D, -42 + 64 * D, 48, 64);       // west strip, z 0 -> 42
+    ext(-42 - 112 * D, -42 + 64 * D, 64, 126);     // pass 3: the lower valley (K1/K2), x -115.5 -> -73.5, z 0 -> 82.7
+    ext(-42 - 112 * D, -42 + 190 * D, 64, 42, false);   // its north wall top, z 82.7 -> 110 (beyond the walk bound)
+    ext(-42 - 176 * D, -42 + 64 * D, 64, 168, false);
+    ext(-42 - 240 * D, -42 + 64 * D, 64, 168, false);   // and on to x -199.5 so a raised view down the valley never runs out of ground   // the valley beyond the walk bound (x -157.5 -> -115.5): no hard terrain edge in view
   }
 
   // 2. Hero Buttressed Bald-Cypress (cypress.glb) + climbable spine
@@ -886,6 +890,35 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     p.y -= 0.40 * sc.y - 0.05;
     fernMats.push(new Matrix4().compose(p, q, sc));
   }
+  // lower valley (pass 3, K2): the mid-channel island carries a stand of tree ferns over a fern floor; ferns and a
+  // few tree ferns line the floodplain at the foot of the valley walls (the gravel bars stay open)
+  for (let i = 0, nTF = 0; i < 2600; i++) {
+    const x = -112 + hash2(i, 701.3) * 66, z = 40 + hash2(i, 703.7) * 42;
+    const v = valleyFloor(x, z);
+    if (v.w < 0.6 || v.zone === 'water') continue;
+    const island = v.zone === 'island';
+    const edge = !island && Math.abs(v.p) > corridorHalfWidth(v.a) - 4.2;
+    if (!island && !edge) continue;
+    const y = gorgeHeightAt(x, z);
+    if (y < -FALLS_H + 0.12) continue;
+    const tree = nTF < 34 && hash2(i, 705.1) < (island ? 0.16 : 0.05) && (!island || Math.abs(v.p) < islandHalf(v.a) - 0.9);
+    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 707.3) * Math.PI * 2);
+    if (tree) {
+      const s = 0.75 + hash2(i, 709.1) * 0.6;
+      occluders.push({ x, z, r: 0.16 * s, y0: y, y1: y + 3.2 * s }, { x, z, r: 1.6 * s, y0: y + 2.4 * s, y1: y + 4.0 * s });
+      p.set(x, y - 0.1, z); sc.set(s, s, s);
+      tfTrunkMats.push(new Matrix4().compose(p, q, sc));
+      p.copy(TF_TOP).multiplyScalar(s).applyQuaternion(q).add(new Vector3(x, y - 0.1, z));
+      sc.set(s * 1.38, s * 1.15, s * 1.38);
+      p.y -= 0.40 * sc.y - 0.05;
+      fernMats.push(new Matrix4().compose(p, q, sc));
+      nTF++;
+    } else if (hash2(i, 711.9) < (island ? 0.9 : 0.5)) {
+      const s = 0.5 + hash2(i, 713.3) * 0.8;
+      p.set(x, y - 0.12, z); sc.set(s, s * 0.9, s);
+      fernMats.push(new Matrix4().compose(p, q, sc));
+    }
+  }
   // gorge walls: ferns rooted on the basalt ledges (flat steps) of the corridor walls down the lower reach -- the
   // walls were bare soil/rock slopes (trees stay off them, so nothing else grew there)
   for (let i = 0, placed = 0; i < 7000 && placed < 220; i++) {
@@ -1088,13 +1121,14 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     bgCanopyMats.push(m);
   }
   // 8e'. Forest on the terrain beyond the square (west and downstream of the falls), clear of the lower river
-  for (let i = 0; i < 300; i++) {
-    const x = -73 + hash2(i, 91.3) * 114, z = 4 + hash2(i, 93.9) * 69;
+  for (let i = 0; i < 620; i++) {
+    // (i >= 300: the pass-3 lower valley west of x -73, out to x -157 beyond the walk bound)
+    const x = i < 300 ? -73 + hash2(i, 91.3) * 114 : -157 + hash2(i, 91.3) * 84, z = i < 300 ? 4 + hash2(i, 93.9) * 69 : 30 + hash2(i, 93.9) * 80;
     if (x > -41.5 && z < 41.5) continue;
     if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.6) continue;
     const y = gorgeHeightAt(x, z);
     if (y < fallsLevel(x, z) + 0.4) continue;
-    if (x < -28 && z > 34 && (pointBar(x, z).w > 0 || riverPerpDist(x, z) < 8.6 + 2.6)) continue;   // the walkable lower reach (G1)
+    if (x < -28 && z > 34 && (pointBar(x, z).w > 0 || riverPerpDist(x, z) < corridorHalfWidth(fallsLocal(x, z).a) + 2.6)) continue;   // the walkable lower reach / valley
     const s = 1.1 + hash2(i, 95.1) * 1.0;
     p.set(x, y - 0.8, z);
     q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 97.7) * Math.PI * 2);

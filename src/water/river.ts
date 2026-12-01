@@ -335,6 +335,7 @@ export class River {
     const h = size / 2;
     ext(-h - 32, h, 32 + h + 4, 32);        // downstream of the square, x -74 -> 4
     ext(-h - 32, 8, 32, h - 8);              // west of it
+    ext(-h - 160, 0, 128, 110);               // pass 3: the lower valley, x -202 -> -74 (beyond the walk bound too)
   }
 
   heightAt(x: number, z: number, time: number, flow = 1.0): number {

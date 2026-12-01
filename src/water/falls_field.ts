@@ -21,6 +21,9 @@ export const FALLS_H = 5.5;
 const LIP_Z = 29.0;
 export const POOL_A = 10.5, POOL_W = 6.8, POOL_R = 3.0;
 const COR_W = 8.6;
+/** pass 3 (frames K1/K2): past the point bar the gorge opens into a wider valley floor */
+const VALLEY_W = 5.0;
+export function corridorHalfWidth(a: number): number { return COR_W + VALLEY_W * ss(54, 66, a); }
 /** brink: where the river surface ends and the sheet leaves the rock (distance back from the pool wall) */
 export const BRINK_D = 1.3;
 /** right-bank gully: centre line c, from a0 (top) to a1 (bottom), flat half-width, edge blend */
@@ -49,7 +52,7 @@ export function poolSd(a: number, c: number): number {
 }
 /** lower corridor along the channel, closed off upstream of the pool middle */
 function corridorSd(x: number, z: number, a: number): number {
-  return riverPerpDist(x, z) - COR_W + Math.max(0, 6.0 - a) * 3.0;
+  return riverPerpDist(x, z) - corridorHalfWidth(a) + Math.max(0, 6.0 - a) * 3.0;
 }
 
 /** height of the basalt sill under the water at the lip, across the channel: one deep chute, two thin ribbons */
@@ -120,7 +123,54 @@ export function applyFallsTerrain(x: number, z: number, y: number): number {
     const target = prof - 0.75 * bw;
     y = y + (Math.max(y, target) - y) * pb.w * (1 - bw) + (target - y) * pb.w * bw;
   }
+  const vf = valleyFloor(x, z);
+  if (vf.w > 0.001) y += (vf.y - y) * vf.w;
   return y;
+}
+
+/** half-width of the vegetated mid-channel island (K2) at a (0 outside a 62..86) */
+export function islandHalf(a: number): number {
+  const t = (a - 62) / 24;
+  return t <= 0 || t >= 1 ? 0 : 3.4 * Math.sin(Math.PI * t) * (0.85 + 0.15 * Math.sin(a * 0.7));
+}
+/**
+ * Lower valley floor (pass 3, frames K1/K2): past a ~ 54 the corridor widens; the river runs as one wadeable
+ * channel, splits round a fern / tree-fern island (a 62..86) into two braided arms, and has grey gravel bars and a
+ * low floodplain between the water and the valley walls. Returns the floor height, its blend weight (0 on the walls)
+ * and a zone tag for placements.
+ */
+export function valleyFloor(x: number, z: number): { w: number; y: number; zone: 'island' | 'bar' | 'water' | 'none'; a: number; p: number } {
+  if (x > -44 || z < 36) return { w: 0, y: 0, zone: 'none', a: 0, p: 0 };
+  const { a } = fallsLocal(x, z);
+  if (a < 50) return { w: 0, y: 0, zone: 'none', a, p: 0 };
+  const sl = riverSlopeX(z);
+  const p = (x - riverCenterX(z)) / Math.sqrt(1 + sl * sl), P = Math.abs(p);
+  const half = corridorHalfWidth(a);
+  const w = ss(51, 58, a) * (1 - ss(half - 1.6, half - 0.2, P));
+  if (w <= 0) return { w: 0, y: 0, zone: 'none', a, p };
+  const lvl = -FALLS_H;
+  const n1 = Math.sin(x * 0.83 + z * 0.41) * Math.sin(x * 0.29 - z * 0.67), n2 = Math.sin(x * 2.1 - z * 1.7) * 0.5;
+  const isl = islandHalf(a);
+  // arms: one 4.2 m half-width channel, or two 2.5 m arms either side of the island; centres wander a little
+  const wander = 0.9 * Math.sin(a * 0.19 + 0.6);
+  let depth = 0, inArm = 0;
+  if (isl > 0.05) {
+    for (const sd of [-1, 1]) {
+      const cA = sd * (isl + 2.4) + wander * 0.5, hw = 2.5 + 0.4 * Math.sin(a * 0.31 + sd);
+      const u = Math.abs(p - cA) / hw;
+      if (u < 1) { inArm = Math.max(inArm, 1 - u); depth = Math.max(depth, (0.95 + 0.15 * n2) * (1 - u * u)); }
+    }
+  }
+  const single = 1 - ss(0.0, 2.0, isl);   // blend the single channel in/out at the island ends
+  { const hw = 4.2, u = Math.abs(p - wander) / hw; if (u < 1) { depth = Math.max(depth, single * (1.05 + 0.12 * n2) * (1 - u * u)); inArm = Math.max(inArm, single * (1 - u)); } }
+  const bar = lvl + 0.20 + 0.10 * n1 + 0.10 * ss(half - 5, half - 1.5, P);       // gravel bars / floodplain rising to the walls
+  const islTop = lvl + 0.42 + 0.12 * n1;
+  const onIsl = isl > 0.05 ? 1 - ss(isl - 0.9, isl + 0.3, P) : 0;
+  let yy = bar + (islTop - bar) * onIsl;
+  // channels cut below the water line (0.08 m shelf at the edge); only inside an arm, so the island / bars keep their height
+  yy += (Math.min(yy, lvl + 0.08 - depth) - yy) * ss(0.0, 0.3, inArm);
+  const zone = depth > 0.12 ? 'water' : onIsl > 0.5 ? 'island' : 'bar';
+  return { w, y: yy, zone, a, p };
 }
 
 /** lower-reach point bar: weight 0..1, s = signed metres across the channel (negative = inside of the bend), a */
@@ -147,10 +197,16 @@ export function inFallsClearing(x: number, z: number): boolean {
 
 /** walk-mode bounds: the gorge rectangle plus the falls basin, gully and lower reach */
 export function fallsWalkable(x: number, z: number): boolean {
-  if (z < 17 || z > 54 || x < -62) return false;
+  if (z < 17 || z > 84 || x < -112) return false;
   // pass 2: on down the lower reach past the point bar (G1): the channel floor, the bar and the wall foot only (the
   // walls out there are not part of the set: their terrace ledges would be cut-off islands)
-  if (z > 40.5 || x < -36) return x < -30 && z > 36 && (pointBar(x, z).w > 0.05 || riverPerpDist(x, z) < COR_W + 1.0);
+  if (z > 40.5 || x < -36) {
+    if (x >= -30 || z <= 36) return false;
+    // pass 3: past a 54 the set is exactly the shaped valley floor (island, arms, bars, floodplain), so it cannot
+    // leave a pocket of floor outside it
+    if (fallsLocal(x, z).a > 54) return valleyFloor(x, z).w > 0.25;
+    return pointBar(x, z).w > 0.05 || riverPerpDist(x, z) < corridorHalfWidth(fallsLocal(x, z).a) + 1.0;
+  }
   const f = fallsField(x, z);
   return f.a > -6 && (f.dPool < 3.5 || f.ramp > 0.02 || f.low > 0.02 || riverPerpDist(x, z) < COR_W + 1.5);
 }
@@ -183,7 +239,7 @@ vec4 sl_falls(vec2 xz){
   float dPool = sl_poolSd(ac);
   float sl = sl_riverSlope(xz.y);
   float perp = abs(xz.x - sl_riverCX(xz.y)) / sqrt(1.0 + sl * sl);
-  float dCor = perp - ${g(COR_W)} + max(0.0, 6.0 - ac.x) * 3.0;
+  float dCor = perp - (${g(COR_W)} + ${g(VALLEY_W)} * sl_fss(54.0, 66.0, ac.x)) + max(0.0, 6.0 - ac.x) * 3.0;
   float d = min(dPool, dCor);
   float boxDom = sl_fss(0.4, 1.6, dCor - dPool);
   float wt = mix(4.5, 1.4, boxDom);
