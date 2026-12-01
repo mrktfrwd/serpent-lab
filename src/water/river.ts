@@ -17,6 +17,7 @@ import { SKY, SKY_GLSL } from '../world/sky';
 export { riverCenterX, riverSlopeX, riverPerpDist, RIVER_CX_GLSL, RIVER_HALF_WIDTH } from './channel';
 import { RIVER_CX_GLSL } from './channel';
 import { FALLS_GLSL, FALLS_H, fallsLevel } from './falls_field';
+import { WORLD_SDF_GLSL } from '../world/world_bounds';
 
 export const WATER = {
   uLevel: { value: 0 } as IUniform<number>,
@@ -74,6 +75,7 @@ void main(){
 const RIVER_FS = /* glsl */ `
 ${SKY_GLSL}
 ${RIVER_HEIGHT_GLSL}
+${WORLD_SDF_GLSL}
 uniform vec3 uCamPos; uniform vec2 uRes; uniform mat4 uProj, uInvProj, uReflVP;
 uniform sampler2D uSceneColor, uSceneDepth, uReflTex; uniform float uSunAmt, uHasRefl, uReflLevel;
 varying vec3 vW;
@@ -98,6 +100,8 @@ float linearizeDepth(float d){
 }
 
 void main(){
+  // Keep all river water strictly contained inside the self-contained mini-world island
+  if (sl_worldSdf(vW.xz) > -1.5) discard;
   vec2 suv = gl_FragCoord.xy / uRes;
   vec3 V = normalize(uCamPos - vW);
   float viewDist = length(uCamPos - vW);
@@ -159,6 +163,8 @@ void main(){
   }
   vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
   if (!gl_FrontFacing) {
+    // Only render the underwater Snell's window when the camera is actually submerged inside the island
+    if (sl_worldSdf(uCamPos.xz) > -2.0 || uCamPos.y > wlv + 0.15) discard;
     // SEEN FROM BELOW (walk mode, head under): Snell's window. Rays within the critical angle (48.6 deg) of the
     // normal leave the water and show the canopy / sky above, rippled; outside it the surface is a mirror of the dark
     // tannin water and bed (total internal reflection), with the window rim bright and soft.
@@ -335,7 +341,7 @@ export class River {
     const h = size / 2;
     ext(-h - 32, h, 32 + h + 4, 32);        // downstream of the square, x -74 -> 4
     ext(-h - 32, 8, 32, h - 8);              // west of it
-    ext(-h - 160, 0, 128, 110);               // pass 3: the lower valley, x -202 -> -74 (beyond the walk bound too)
+    ext(-h - 126, 20, 94, 80);               // lower valley cleanly contained inside the island (x -168 -> -74, z 20 -> 100)
   }
 
   heightAt(x: number, z: number, time: number, flow = 1.0): number {

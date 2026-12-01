@@ -46,6 +46,16 @@ export function gorgeHeightAt(x: number, z: number): number {
     + Math.sin(x * 1.15 + z * 0.92) * 0.045;
   y += undul * (0.35 + 0.65 * bankT);
   y = applyFallsTerrain(x, z, y);
+  // Western valley closure (20+ m beyond walkable bound x = -112): rise gently into forested cloud-forest ridges so
+  // valley views (k_overview / k_far_end) vanish into misty trees instead of an open sky slit, and all river water
+  // stays cleanly contained inside the self-contained mini-world island.
+  if (x < -124) {
+    const westClose = smoothstep(-126, -154, x);
+    const undulW = Math.sin(x * 0.14 + z * 0.18) * 1.1 + Math.cos(z * 0.22 - x * 0.09) * 0.65;
+    // Raise only the low valley floor up to forested plateau level (never pile extra height onto the already-high south wall!)
+    const targetY = 7.4 + undulW;
+    if (y < targetY) y += (targetY - y) * westClose;
+  }
   // falls basin + lower river: the steep walls weather into stepped basalt ledges (a smooth terrace remap of the
   // height: steep ground becomes ledge + riser, flat ground stays flat). Not on the pool floor or the gully path.
   if (z > 18) {

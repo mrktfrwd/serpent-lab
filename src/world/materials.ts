@@ -12,6 +12,7 @@ import { Vector4,
 import { NOISE_GLSL } from './sky';
 import { RIVER_CX_GLSL } from '../water/channel';
 import { FALLS_GLSL } from '../water/falls_field';
+import { WORLD_SDF_GLSL } from './world_bounds';
 
 export const SCAN = {
   tBark: { value: null as Texture | null }, tBarkN: { value: null as Texture | null },
@@ -83,6 +84,8 @@ export const WORLD = {
   uWalker: { value: new Vector4(0, -100, 0, 0) } as IUniform<Vector4>,
   /** recent canopy-drip impacts: xz and strength in w. Zero while the orbit cameras are up. */
   uDrips: { value: Array.from({ length: 8 }, () => new Vector4(0, -20, 0, 0)) } as IUniform<Vector4[]>,
+  /** zoomed-out orbit mode: 0..1 near-lens conifer canopy dissolve so tall crowns never slap across the lens */
+  uCamFade: { value: 0 } as IUniform<number>,
 };
 
 /** Gently swaying rainforest canopy dappled-sunlight gobo shared by world & creature shaders! */
@@ -104,7 +107,7 @@ float sw_canopyGobo(vec3 wp, vec3 sunDir, float t) {
 `;
 
 const COMMON_PARS = /* glsl */ `
-uniform float uWaterY, uTime, uSunAmt; uniform vec3 uSunDir;
+uniform float uWaterY, uTime, uSunAmt, uCamFade; uniform vec3 uSunDir;
 uniform vec4 uDrips[8];
 uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft, tTrail;
 uniform float uScan;
@@ -116,6 +119,7 @@ ${NOISE_GLSL}
 ${CANOPY_GOBO_GLSL}
 ${RIVER_CX_GLSL}
 ${FALLS_GLSL}
+${WORLD_SDF_GLSL}
 /** still-water level here (upper river, or the plunge pool / lower river below the ledge falls) */
 float sl_wy(vec2 xz){ return uWaterY + sl_fallsLevel(xz); }
 vec3 sw_nW = vec3(0.0), sw_emissive = vec3(0.0);
@@ -192,6 +196,9 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.0 });
   return inject(m, /* glsl */ `
     vec3 p = vWPos, n = normalize(vWNrm);
+    // Clip cleanly to the sculpted mini-world island perimeter (tucked 0.55 m inside the solid basalt rim shoulder)
+    float wSdf = sl_worldSdf(p.xz);
+    if (wSdf > 0.55) discard;
     // the step down at the pool walls is drawn by the basalt face mesh (falls.ts); the coarse terrain under it goes
     if (p.z > 17.0 && sl_fallsCliffBand(p.xz) > 0.5) discard;
     float above = p.y - sl_wy(p.xz);
@@ -303,6 +310,12 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     }
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
+    // Natural mossy-basalt transition right along the outer island cliff brow
+    float rimK = smoothstep(-3.2, 0.2, wSdf);
+    if (rimK > 0.001) {
+      vec3 rimRock = mix(vec3(0.044, 0.048, 0.048), vec3(0.115, 0.120, 0.116), mac) * sSt;
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(rimRock, oliveMoss * 0.85, 0.55), rimK * 0.55);
+    }
     // SUBMERGED bed: the water-to-stone interface has almost no specular (n 1.33 -> ~1.5, F0 ~ 0.4 %) and the sun
     // reaching the bed has crossed the water column. The wet-mud sun glint used to stay on under water, so sunlit
     // gaps on the lower-river bed read as glowing orange "flames" through the tannin (outflow view).
@@ -396,6 +409,73 @@ export function fallsRockMaterial(): MeshStandardMaterial {
     sw_diffK = 0.92;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
   `, 'sl-falls-basalt-v3');
+}
+
+/**
+ * Self-contained Paleocene mini-world basalt escarpment & bedrock keel (diorama.ts):
+ *   - Top 0..1.8 m below the rim: dark peaty root-soil horizon & olive forest moss blending seamlessly into terrain
+ *   - Cliff face: stratified dark volcanic columnar basalt with weathered slate ledges & olive moss cushions
+ *   - Underside keel: deeply shadowed fractured basalt bedrock with subtle cool mist sky-bounce for crisp 3D relief
+ */
+export function dioramaPlinthMaterial(): MeshStandardMaterial {
+  const m = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.0, vertexColors: true });
+  return inject(m, /* glsl */ `
+    vec3 p = vWPos, n = normalize(vWNrm);
+    float cav = clamp(vVCol.r, 0.0, 1.0);
+    float ledge = clamp(vVCol.g, 0.0, 1.0);
+    float colId = vVCol.b;
+    float rimDepth = max(0.0, vMUv.y);
+
+    float mac = sw_fbm(p.xz * 0.16 + p.y * 0.14 + colId * 2.3);
+    float fine = sw_fbm(p.xz * 1.15 + p.y * 0.95);
+    vec3 nSt = n, nStMac = n, nMd = n;
+    vec3 sSt = uScan > 0.5 ? sw_tri(tStone, tStoneN, p, n, 0.42, 1.55, nSt) : vec3(1.0);
+    // Large-scale volcanic fracture normals stay razor-sharp even when zoomed out to 200 m (no mipmap muddiness)
+    vec3 sStMac = uScan > 0.5 ? sw_tri(tStone, tStoneN, p, n, 0.11, 1.85, nStMac) : vec3(1.0);
+    vec3 sMd = uScan > 0.5 ? sw_tri(tMud, tMudN, p, n, 0.44, 1.12, nMd) : vec3(1.0);
+    vec3 rockScan = mix(sSt, sStMac, 0.48);
+    vec3 nRock = normalize(mix(nSt, nStMac, 0.52));
+
+    // Geological strata bands + fractured volcanic column joints
+    float strata = sw_fbm(vec2(p.y * 0.62, (p.x + p.z) * 0.08));
+    float band = smoothstep(0.18, 0.82, fract(p.y * 0.42 + strata * 1.8 + mac * 0.9));
+    float seam = smoothstep(0.76, 0.94, abs(sin((p.x * 0.36 - p.z * 0.31) * 2.8 + strata * 2.2)));
+    float crack = smoothstep(0.64, 0.88, sw_fbm(vec2(p.x * 0.75 + p.z * 0.75, p.y * 1.8)));
+    float mineralEdge = smoothstep(0.56, 0.86, fine) * (1.0 - seam);
+
+    vec3 basalt = mix(vec3(0.024, 0.029, 0.032), vec3(0.145, 0.152, 0.148), band * 0.38 + mac * 0.34 + mineralEdge * 0.34) * rockScan;
+    basalt *= 0.78 + 0.44 * fract(colId * 13.7);
+    basalt *= 1.0 - seam * 0.48 - crack * 0.28;
+
+    // Dark peaty forest topsoil & moss lip right below the forest edge (blends cleanly into gorgeTerrainMaterial)
+    float soilBand = 1.0 - smoothstep(0.25, 1.8 + mac * 0.9, rimDepth);
+    vec3 peat = mix(vec3(0.028, 0.020, 0.013), vec3(0.068, 0.050, 0.032), mac) * sMd;
+    vec3 oliveMoss = mix(vec3(0.042, 0.078, 0.022), vec3(0.112, 0.165, 0.046), fine) * (0.82 + 0.32 * sMd.g);
+
+    float up = smoothstep(0.32, 0.78, n.y);
+    float rimMoss = (1.0 - smoothstep(0.08, 1.1, rimDepth)) * smoothstep(0.22, 0.72, n.y);
+    float ledgeMoss = clamp(max(ledge * 0.85, up) * smoothstep(0.28, 0.68, mac * 0.6 + fine * 0.45), 0.0, 1.0)
+                    * (1.0 - smoothstep(6.0, 16.0, rimDepth));
+    float mossMask = clamp(max(rimMoss * 0.92, ledgeMoss * 0.82), 0.0, 0.92);
+
+    vec3 col = mix(basalt, peat, soilBand * 0.82);
+    col = mix(col, oliveMoss, mossMask);
+    // Subtle dark wet mineral seep bands along mid-cliff strata
+    float seep = smoothstep(0.56, 0.80, sw_n2(vec2((p.x - p.z) * 0.22 + colId * 5.0, p.y * 0.05))) * smoothstep(1.6, 5.5, rimDepth) * (1.0 - smoothstep(18.0, 28.0, rimDepth));
+    col *= mix(1.0, 0.48, seep * 0.72);
+    col *= mix(0.28, 1.0, cav);
+
+    // Subtle cool cloud-sea bounce under the keel so downward basalt facets retain crisp sculptural shading
+    float underFac = smoothstep(0.10, -0.65, n.y);
+    sw_emissive += vec3(0.024, 0.032, 0.031) * underFac * (0.40 + 0.60 * cav) * (0.65 + 0.35 * uSunAmt);
+
+    sw_nW = normalize(mix(nRock, nMd, soilBand * 0.62));
+    diffuseColor.rgb = max(col, vec3(0.009));
+    roughnessFactor = mix(mix(0.58, 0.80, mossMask), 0.24, seep * 0.65);
+    sw_specK = mix(0.82, 1.38, seep * 0.65) * mix(0.42, 1.0, cav);
+    sw_diffK = 0.98;
+    sw_gobo = mix(1.0, sw_canopyGobo(p, uSunDir, uTime), soilBand * 0.85);
+  `, 'sl-diorama-plinth-v3');
 }
 
 /** Hero gnarled cypress bark: deep umber crevices, silver-taupe bark ridges, velvety emerald moss & lichen (A1/B1/C1). */
@@ -673,7 +753,15 @@ export function floraMaterial(
       vec2 dq = gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0);
       float ign = fract(52.9829189 * fract(dot(dq, vec2(0.06711056, 0.00583715))));
       if (keep < 0.999 && ign > keep) discard;
-    }`;
+    }${cutout === 'conifer' ? `
+    else if (uCamFade > 0.01) {
+      float camD = length(vWPos - cameraPosition);
+      float keep = mix(1.0, smoothstep(2.0, 8.0, camD), uCamFade);
+      if (keep < 0.999) {
+        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (ign > keep) discard;
+      }
+    }` : ''}`;
   return inject(m, /* glsl */ `
     ${nearFade}
     ${cutCode}

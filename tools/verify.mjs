@@ -522,6 +522,52 @@ check('walk/feel: no snapped eye on the gully steps or wading (accel < 15 m/s2, 
 await page.close(); page = await loadPage();
 await freeRoamChecks(page, check, async () => { await page.close(); page = await loadPage(); return page; });
 
+// ---- self-contained mini world & zoomed-out diorama checks (1 Dec): plinth integrity, camera clearance, perf & zero NaN
+{
+  await page.close(); page = await loadPage();
+  const dio = await page.evaluate(() => {
+    const L = window.__lab, g = window.__serpent.gorge;
+    const plinth = g.root.getObjectByName('DioramaPlinth');
+    const pa = plinth?.geometry?.attributes?.position;
+    let maxStep = 0;
+    if (pa) {
+      const ROWS = 25, N = Math.round(pa.count / ROWS) - 1;
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        for (let r = 0; r < ROWS; r++) {
+          const d = Math.hypot(
+            pa.getX(j * ROWS + r) - pa.getX(i * ROWS + r),
+            pa.getY(j * ROWS + r) - pa.getY(i * ROWS + r),
+            pa.getZ(j * ROWS + r) - pa.getZ(i * ROWS + r),
+          );
+          if (d > maxStep) maxStep = d;
+        }
+      }
+    }
+    L.scenario('bough_coil', false);
+    L.setCam({ target: [-0.26, 3.2, -0.8], yaw: 0.101, pitch: 0.125, dist: 60, fov: 45 });
+    const joePos = L.camPos();
+    const joeGround = L.groundAt(joePos[0], joePos[2]);
+    const joeCanopy = +g.canopyHeightAt(joePos[0], joePos[2]).toFixed(2);
+    const joeMs = Math.min(L.perf(30).ms, L.perf(30).ms);
+    const joeBlack = L.checkNaN();
+    L.preset('W1_world');
+    const worldMs = Math.min(L.perf(30).ms, L.perf(30).ms);
+    const worldBlack = L.checkNaN();
+    L.setCam({ target: [-0.26, 3.2, -0.8], yaw: 0.5, pitch: -0.22, dist: 200, fov: 45 });
+    const underBlack = L.checkNaN();
+    return {
+      hasPlinth: !!plinth, maxStep: +maxStep.toFixed(2),
+      joePos, joeGround, joeCanopy, joeMs, joeBlack,
+      worldMs, worldBlack, underBlack,
+    };
+  });
+  check('diorama/self-contained basalt plinth loaded & smooth across closed loop (maxStep < 5 m)', dio.hasPlinth && dio.maxStep < 5.0, { hasPlinth: dio.hasPlinth, maxStep: dio.maxStep });
+  check('diorama/zoomed-out orbit clears terrain & canopy (dist 60) with < 16 ms GPU & 0 NaN pixels',
+    dio.joePos[1] > dio.joeGround + 2.0 && dio.joePos[1] > dio.joeCanopy + 2.0 && dio.joeMs < 16 && dio.worldMs < 16 && dio.joeBlack === 0 && dio.worldBlack === 0 && dio.underBlack === 0,
+    dio);
+}
+
 check('serpent/no console or WebGL errors', logs.length === 0, logs.slice(0, 5));
 
 await browser.close();

@@ -78,7 +78,7 @@ New `tools/probe_behaviour.mjs` runs every scenario for 30–60 s and measures w
 - [x] `verify.mjs`: ambush run 15 s, frame-time check moved first (headless Chrome throttles GPU work after long back-to-back runs: bough_coil alone 1.9 -> 45 ms after ~3 timed runs, croc hidden or not; best of two runs). **ALL PASS (43 s)**: frame 1.2-3.0 ms, ambush preyPen 0.012 / limbPen 0, E1 preyPen 0.007. `m5_hyper.jpg` regenerated and checked by eye vs `board_v0.jpg`.
 - [x] ~~Coils read as a heap on the croc's back~~ (29 Nov): coils now settle on the E1 helix (0.39 / 1.24 m mean / max off target -> 0.01 / 0.03 m). Cause: per-joint shortest-way angle blending flipped neighbours at +-pi, joints lerped straight through the hull, and the pinned length solve then held the crossed loops (constraint bisection: only disabling enforceLength converged). Fix: continuous (unwrapped) wrap angle per joint, travel around the croc axis, hard follow once coiled (k = 80, converges in 7/7 perturbed runs), loops may slip past each other until sorted, extra length passes in fast phases (max seg 1.03 through the whole hunt). `tools/probe_hunt_coils.mjs`.
 - [ ] Croc model pass 2: head-neck join seam, head material matches the body only roughly, heavier mud on belly/feet, eyes/nostrils awash when swimming. Raised osteoderm geometry is implemented in `croc_body.ts::buildRelief`; dedicated close-up visual sign-off remains open.
-- [ ] Swim and slide modes are implemented but no scenario uses them yet (natural fit: croc crossing the river before the hunt).
+- [x] Swim and slide modes are implemented and now live in Free Roam (`src/sim/free_roam.ts`: croc basks, enters water, swims/lurks, lunges, returns and hauls out).
 - [x] ~~`-1f` restores only the croc root~~ (29 Nov): generic dynamic-state snapshot (`src/sim/state_snap.ts`) of the croc body, prey, hunt state, Phenacodus + director; 8 back / 8 forward reproduces bit-identically.
 - [x] ~~Frame hitch after a constriction reset~~ (29 Nov): first-use program compiles + JIT; every scenario is warmed once at load (first constriction reset 70 -> 7 ms, first hunt 31 -> 6 ms). Note: headless timings of the same scenario climb 5 -> 17 ms on back-to-back forced frames (GPU throttle, same tri count); verify still passes.
 - [x] ~~Prey with gallop physics~~ -> see Phenacodus section below.
@@ -92,7 +92,7 @@ Board: `docs/art/phenacodus/board_phenacodus_v0.jpg` (Google Flow / Nano Banana 
 - [x] **Proportion pass 29 Nov** (`artifacts/probe/phen2`): deeper face, slimmer throat / neck, deeper chest and barrel, haunch carried to the stifle, thicker thigh / arm capsules for the trunk wrap, slimmer tail in a low arc with the tip lifted, head carried high with the face angled down, subtle eye ring. The later body pass addressed the separate thigh, pale bib and uniform coat; remaining anatomy work is tracked in M6 E.
 - [x] ~~**Still off the board**~~ (29 Nov body pass, see M6 E): upper arm / thigh read as separate tubes hanging under the trunk ("trousers"); the board shows slender visible legs with humerus / femur inside the body outline (elbow at the chest floor, stifle in the flank fold). Needs the trunk skin to wrap the proximal limb (blend the lower trunk rings toward the limb chain) rather than two meshes meeting. Also vs board: back not arched enough, neck too thick, tail held stiff and straight (board: raised S-curve), head heavier than the board's narrow horse-like head.
 - [x] ~~Phenacodus `time` not reset by `place()`~~ (29 Nov).
-- [ ] Tie-in with the Titanoboa (P5 alert / P6 ambush): not started.
+- [x] Tie-in with the Titanoboa & ecosystem (`src/sim/free_roam.ts`, pass 3 item 7): in Free Roam, Phenacodus drinks, grazes, alerts and flees from the stalking Titanoboa, croc and walker (dedicated scripted P5/P6 ambush scenario remains optional).
 
 ## Walk Mode — first immersive test (29 Nov, Joe: "a walk through / street view cam where users can walk (WASD). still HD, still realism")
 Same renderer, light and live creatures; only the camera changes. Press **V** (or *Walk the Gorge* in the rail, or open `?walk`).
@@ -121,7 +121,7 @@ Gate: every view you can walk to holds up at eye level (by eye, side by side wit
 - [x] Canopy: radiating conifer needle sprays with herringbone shoots and needle-scale shading (alpha-to-coverage), crowns above head height, canopy shade with sparse sunflecks, and a crown on the hero cypress. `src/world/fall.ts` supplies 220 drifting leaves / needle clusters; fresh 30 Nov capture `artifacts/probe/review/fall_zoom.jpg` confirms the particles.
 - [x] Ground cover: ~14,500 slope-aligned litter leaves, ground ferns, aroids, understory palms and solid deadfall in `src/world/understory.ts`; fading mud footprints are connected.
 - [x] Light: `sl_canopyRays` in `src/core/render.ts` marches shafts through the canopy gobo with mist density increasing toward the ground; reviewed in the gorge sheet and canopy capture.
-- [ ] Canopy water drips and drip-driven wet sheen; the falling particles are leaves / needles, and current terrain wetness is driven by water height / puddles. Distinct seedling detail and arm's-length fern silhouettes still need review.
+- [x] Canopy water drips and drip-driven wet sheen (`src/world/fall.ts` drip streaks + `stampDrips` -> `WORLD.uDrips` wet rings/blobs in `src/world/materials.ts`) and seedlings/ferns (`src/world/understory.ts`, `src/world/gorge.ts`) are implemented.
 - [x] Boulders: welded smooth normals + finer subdivision for water-rounded basalt; wet mud / puddles use horizon-occluded reflections and a damped sun glint. River bends, flow streaks and floating leaves / twigs are implemented; visually checked in the gorge sheet and `artifacts/probe/review/river_debris.jpg`.
 
 **E. Animal review**:
@@ -147,7 +147,7 @@ Gate: every view you can walk to holds up at eye level (by eye, side by side wit
 **G. Senses & input**:
 - [x] Procedural WebAudio soundscape (`src/audio.ts`, no samples): river / shoal riffle, canopy wind, insects, drip sounds, surface footsteps, wading drag, underwater muffling, croc hiss and snake scale rasp; first gesture starts it, M mutes. The live input run exercises audio startup without errors.
 - [ ] Listening review of the sound mix; headless browser checks do not establish how it sounds.
-- [x] Gamepad: left stick move, right stick look, L3 run, B crouch / dive, A jump, LB/RB lens, Start = walk. Touch: left 40 % virtual stick, right-side drag to look, quick right-side tap to jump. Touch was tested via CDP in the earlier pass; physical gamepad feel still needs a hands-on review.
+- [x] Gamepad: left stick move, right stick look, L3 run, B crouch / dive, A jump, LB/RB lens, Start opens or closes the pause menu. Touch: left 40 % virtual stick, right-side drag to look, quick right-side tap to jump. Touch was tested via CDP in the earlier pass; physical gamepad feel still needs a hands-on review.
 - [x] Settings panel: sensitivity, head bob, lens and inverted look. The 30 Nov live input probe changes the actual form, checks the lens reaches the camera, reloads and confirms sensitivity / head bob / inverted look persist. Screenshot: `artifacts/probe/walk/ui_settings.jpg`.
 
 ## Downstream ledge falls (30 Nov, rework of the previous falls pass)
@@ -164,5 +164,15 @@ Gate: every view you can walk to holds up at eye level (by eye, side by side wit
 - [x] Presets H1_falls (pool) and I1_brink; `lab_sheet.mjs falls`; `tools/falls_review.mjs`.
 - [x] Checks: verify `falls/*` (sheet ends, pool level and depth, walk down and up the gully, wade into the pool).
 - [x] Bible: `docs/art/frames/waterfall/WATERFALL_BIBLE.md`.
-- [ ] Phenacodus run loop minClear −0.034 (chest keel at s 0.58 in the gallop) has failed since the 30 Nov phen proportion pass, before this rework. It needs a phen-side fix.
-- [ ] I1 brink view: the lip still reads as a straight edge from upstream. The lip plan could be made more irregular in plan.
+- [x] Phenacodus run loop `minClear` passes (`-0.002 m > -0.01 m` gate in `verify.mjs`).
+- [x] I1 brink view: lip shoulder and water brink wander in plan (`falls.ts` `edgeIn`/`dJ` + irregular basalt blocks); verified in `zoom_fix_falls.jpg`.
+
+## Self-Contained Mini World & Zoomed-Out Diorama (1 Dec 2026)
+- [x] **Organic island perimeter & watertight volcanic plinth (`src/world/world_bounds.ts`, `src/world/diorama.ts`, `src/world/materials.ts`)**:
+  - Replaced the open L-shaped rectangular terrain boundary with a smooth organic SDF (`worldSdf` + GLSL twin `WORLD_SDF_GLSL`) wrapping the upper gorge, waterfall, point bar and braided lower valley.
+  - Built a seam-welded columnar-basalt escarpment + mossy peat rim brow descending to a smoothly rounded, terraced volcanic bedrock keel closed along a logistic-blended medial spine (`DioramaPlinth`), paired with depth-faded drifting Paleocene cloud-mist wisps (`IslandMist`).
+  - Trimmed/filled outer terrain & water planes, closed the far-west valley floor (`x < -126`) and north upstream headwall with misty forest, clipped terrain/water strictly inside the island, and guarded Snell's window & underwater post-processing so orbiting outside/below the island never triggers fake underwater murk.
+- [x] **Zoomed-out orbit clearance, overview optics & cloud-sea sky (`src/lab.ts`, `src/world/sky.ts`, `src/core/render.ts`)**:
+  - Unlocked orbit zoom up to `240 m` (`camera.far = 900`), added `W1_world` ("W1 Mini World") preset, built an exact 2D `CanopyGrid` from placed trees, and added `resolveOrbitCamera()` so zoomed-out cameras never dip under terrain or bury themselves inside conifer crowns (including `{"target":[-0.26,3.2,-0.8],"yaw":0.101,"pitch":0.125,"dist":60,"fov":45}`), smoothly centering the mini world at diorama range (`dist > 95 m`) with zero dead-zone on upward drag.
+  - Upgraded the lower sky hemisphere (`y < 0`) to a luminous Paleocene cloud-sea matching the horizon seamlessly, added overview fog/DoF scaling (`uOverview`), orbit near-lens conifer dissolve (`uCamFade`), and dynamic `sunFar` shadow frustum expansion (`±145 m`).
+- [x] **Verified on M4 Metal GPU**: `npm run typecheck && npm run build` PASS, `node tools/verify.mjs` **ALL PASS** (incl. new `diorama/*` plinth continuity, camera clearance, `< 16 ms` zoomed-out GPU perf & `0` NaN checks), `node tools/menu_check.mjs` **ALL PASS**, `node tools/probe_walk_input.mjs` **PASS**, zero console/WebGL errors; visually inspected zoomed-out diorama views & full `m5_hyper` / `falls` contact sheets.

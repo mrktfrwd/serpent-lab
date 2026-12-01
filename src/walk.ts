@@ -38,7 +38,7 @@ export interface WalkWorld {
   flora?: (x: number, z: number) => number;
 }
 
-export interface WalkSettings { sens: number; bob: number; invertY: boolean }
+export interface WalkSettings { sens: number; bob: number; invertY: boolean; fov: number }
 
 const EYE = 1.65, EYE_CROUCH = 0.95, RADIUS = 0.28, KNEE = 0.45, STEP = 0.42;
 const SPEED_WALK = 1.45, SPEED_RUN = 3.4, SPEED_CROUCH = 0.7;
@@ -69,7 +69,7 @@ export class Walker {
   /** inputs: forward/back (-1..1), strafe right (-1..1), run, crouch */
   input = { f: 0, s: 0, run: false, crouch: false, duck: false };
   /** look sensitivity, head-bob amount, inverted look (walk settings panel) */
-  settings: WalkSettings = { sens: 1, bob: 1, invertY: false };
+  settings: WalkSettings = { sens: 1, bob: 1, invertY: false, fov: this.fov };
   /** vertical motion: airborne (jump / fall) and swimming */
   air = false;
   vy = 0;

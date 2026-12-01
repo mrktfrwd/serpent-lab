@@ -171,7 +171,7 @@ export class Menu {
         <h3>Controls</h3>
         <label class="pm-sl">Look sensitivity<output id="o-sens"></output><input type="range" id="s-sens" min="0.3" max="2.5" step="0.05"></label>
         <label class="pm-sl">Head bob<output id="o-bob"></output><input type="range" id="s-bob" min="0" max="2" step="0.05"></label>
-        <label class="pm-sl">Field of view<output id="o-fov"></output><input type="range" id="s-fov" min="40" max="75" step="1"></label>
+        <label class="pm-sl">Walking field of view<output id="o-fov"></output><input type="range" id="s-fov" min="20" max="75" step="1"></label>
         <label class="pm-tog"><input type="checkbox" id="s-inv" ${s.invertY ? 'checked' : ''}><span></span>Invert look</label>`;
       p.querySelectorAll<HTMLElement>('[data-q]').forEach((b) => b.addEventListener('click', () => { d.setQuality(b.dataset.q as Quality); this.renderPane(); (this.pane.querySelector(`[data-q=${b.dataset.q}]`) as HTMLElement)?.focus(); }));
       const sl = (id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) => {
@@ -182,7 +182,7 @@ export class Menu {
       sl('vol', () => d.volume(), (v) => d.setVolume(v), (v) => `${Math.round(v * 100)}%`);
       sl('sens', () => s.sens, (v) => { s.sens = v; d.saveWalk(); }, (v) => `${v.toFixed(2)}×`);
       sl('bob', () => s.bob, (v) => { s.bob = v; d.saveWalk(); }, (v) => (v < 0.01 ? 'off' : `${v.toFixed(2)}×`));
-      sl('fov', () => Math.round(d.getFov()), (v) => d.setFov(v), (v) => `${Math.round(v)}°`);
+      sl('fov', () => Math.round(d.getFov()), (v) => { d.setFov(v); d.saveWalk(); }, (v) => `${Math.round(v)}°`);
       const mute = p.querySelector<HTMLInputElement>('#s-mute')!;
       mute.addEventListener('change', () => d.setMuted(mute.checked));
       const inv = p.querySelector<HTMLInputElement>('#s-inv')!;

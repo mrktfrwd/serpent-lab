@@ -19,6 +19,7 @@ import {
 import { SKY, SKY_GLSL } from '../world/sky';
 import { WATER, RIVER_HEIGHT_GLSL, waterLevelAt } from '../water/river';
 import { CANOPY_GOBO_GLSL } from '../world/materials';
+import { WORLD_SDF_GLSL } from '../world/world_bounds';
 
 const FSQ_VS = /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -38,7 +39,7 @@ export class Renderer {
   private fsq: Mesh;
   private fsScene = new Scene();
   private fsCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private reflCam = new PerspectiveCamera(52, 1, 0.1, 400);
+  private reflCam = new PerspectiveCamera(52, 1, 0.1, 900);
   private reflClip = new Plane(new Vector3(0, 1, 0), 0.06);
   private _camDir = new Vector3();
   private _reflTarget = new Vector3();
@@ -136,7 +137,7 @@ export class Renderer {
       uExposure: { value: 1.02 }, uLookPow: { value: 1.0 }, uLookSat: { value: 1.38 }, uSharp: { value: 0.65 },
       uFogStart: { value: 7.5 }, uFogDens: { value: 0.021 },
       uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 }, uLensWet: { value: 0 },
-      uRays: { value: 0 },
+      uRays: { value: 0 }, uOverview: { value: 0 },
     };
     this.compM = fs(COMPOSITE, { ...this.post, ...SKY, ...WATER });
     this.compM.toneMapped = false;
@@ -189,7 +190,7 @@ export class Renderer {
   get size() { return { w: this.w, h: this.h }; }
   private pass(m: ShaderMaterial, target: WebGLRenderTarget | null) { this.fsq.material = m; this.gl.setRenderTarget(target); this.gl.render(this.fsScene, this.fsCam); }
 
-  render(world: Scene, water: Scene, fx: Scene, cam: PerspectiveCamera, time: number) {
+  render(world: Scene, water: Scene, fx: Scene, cam: PerspectiveCamera, time: number, reflWaterY?: number) {
     const gl = this.gl; const info = gl.info; info.autoReset = false; info.reset();
     cam.updateMatrixWorld();
     WATER.uProj.value.copy(cam.projectionMatrix);
@@ -203,7 +204,7 @@ export class Renderer {
 
     // 1b. Half-Res Planar River Mirror Reflection pass (reuses shadow map -> ~1.2 ms on M4 Metal!)
     // mirror the surface the eye is over: the upper river, or the plunge pool / lower river below the falls
-    const waterY = waterLevelAt(cam.position.x, cam.position.z);
+    const waterY = reflWaterY ?? waterLevelAt(cam.position.x, cam.position.z);
     WATER.uReflLevel.value = waterY;
     const doRefl = this.planarRefl && !this.aoDebug && cam.position.y > waterY + 0.08 && water.children.some((c) => c.visible);
     WATER.uHasRefl.value = doRefl ? 1 : 0;
@@ -416,7 +417,7 @@ void main(){
   vec2 uv0 = (clamp(floor(gl_FragCoord.xy) * 2.0, vec2(0.0), uRes - 1.0) + 0.5) * px;
   vec3 col = texture2D(tC, uv0).rgb;
   float d0 = texture2D(tD, uv0).r;
-  float z0 = d0 >= 0.9999 ? 120.0 : viewZ(d0);
+  float z0 = d0 >= 0.9999 ? 900.0 : viewZ(d0);
   float coc0 = calcCoc(z0, uFocusDist, uDofAmt);
   if (coc0 < 0.035) { gl_FragColor = vec4(col, 0.0); return; }
   float maxR = mix(0.0, 12.0, coc0);
@@ -430,7 +431,7 @@ void main(){
     vec2 suv = clamp(uv0 + vec2(cos(ang), sin(ang)) * r * px, 0.003, 0.997);
     vec2 sdc = (clamp(floor(suv * uRes), vec2(0.0), uRes - 1.0) + 0.5) * px;
     float ds = texture2D(tD, sdc).r;
-    float zs = ds >= 0.9999 ? 120.0 : viewZ(ds);
+    float zs = ds >= 0.9999 ? 900.0 : viewZ(ds);
     float cocS = calcCoc(zs, uFocusDist, uDofAmt);
     float fgGuard = (zs < z0 - 0.16) ? smoothstep(0.05, 0.28, cocS) : 1.0;
     vec3 sc = texture2D(tC, suv).rgb;
@@ -446,7 +447,7 @@ const COMPOSITE = /* glsl */ `
 varying vec2 vUv;
 uniform sampler2D tC, tD, tDof, tBloom, tShaft;
 uniform mat4 uInvProj, uCamWorld; uniform vec3 uCamPos2; uniform vec2 uPx;
-uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt, uLensWet, uRays;
+uniform float uT, uExposure, uLookPow, uLookSat, uSharp, uFogStart, uFogDens, uSunAmt, uFocusDist, uDofAmt, uLensWet, uRays, uOverview;
 
 vec3 sw_agx(vec3 color){
   const mat3 toRec2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
@@ -467,6 +468,7 @@ vec3 sw_agx(vec3 color){
 ${SKY_GLSL}
 ${RIVER_HEIGHT_GLSL}
 ${CANOPY_GOBO_GLSL}
+${WORLD_SDF_GLSL}
 /**
  * Crepuscular rays through the canopy: single scattering of the sun along the view ray, lit wherever the same canopy
  * gobo that throws the sunflecks on the floor lets light through (so every shaft lands on a fleck), in a mist that
@@ -511,7 +513,7 @@ void main(){
   vec2 uv = vUv;
   vec3 col = texture2D(tC, uv).rgb;
   float d = texture2D(tD, uv).r;
-  float z0 = d >= 0.9999 ? 120.0 : viewZ(d);
+  float z0 = d >= 0.9999 ? 900.0 : viewZ(d);
   float coc0 = uDofAmt > 0.01 ? calcCoc(z0, uFocusDist, uDofAmt) : 0.0;
 
   if (coc0 > 0.045) {
@@ -532,7 +534,8 @@ void main(){
   float dist = d >= 1.0 ? 1e5 : length(wp - uCamPos2);
   vec3 np = uCamPos2 + normalize(worldAt(uv, 0.0) - uCamPos2) * 0.14;
   float wh = sl_riverH(np.xz);
-  float under = smoothstep(0.004, -0.004, np.y - wh);
+  // Only trigger underwater tannin absorption when actually inside the island's river basin (never in open air around the diorama!)
+  float under = sl_worldSdf(np.xz) < -2.0 ? smoothstep(0.004, -0.004, np.y - wh) : 0.0;
 
   if (under > 0.001) {
     // tannin water: ~2 m visibility, warm amber scatter; suspended silt motes drifting with the current
@@ -559,9 +562,12 @@ void main(){
   if (under < 0.001 && d < 1.0) {
     float hk = exp(-max(wp.y - sl_waterLevel(wp.xz), 0.0) * 0.13);
     float fog = 1.0 - exp(-max(dist - uFogStart, 0.0) * uFogDens * (0.48 + 0.65 * hk));
+    // When zoomed out into mini-world overview, keep the entire island crystal-clear and HD with only a subtle aerial whisper
+    float fogCap = mix(0.94, 0.14, uOverview);
+    float keelMist = smoothstep(-26.0, -40.0, wp.y) * 0.06 * uOverview;
     float sd = max(dot(rd, uSunDir), 1e-4);
     vec3 fc = vec3(0.24, 0.28, 0.26) + vec3(0.66, 0.50, 0.26) * pow(sd, 3.6) * 0.85 * uBreak;
-    col = mix(col, fc * (0.64 + 0.36 * uSunAmt), clamp(fog, 0.0, 0.94));
+    col = mix(col, fc * (0.64 + 0.36 * uSunAmt), clamp(max(min(fog, fogCap), keelMist), 0.0, 0.94));
     vec3 beamOrigin = vec3(6.5, 4.0, -7.5);
     float tBeam = clamp(dot(beamOrigin - uCamPos2, rd), 4.0, min(dist, 34.0));
     vec3 q = uCamPos2 + rd * tBeam;
@@ -569,7 +575,7 @@ void main(){
     vec3 perp = rel - uSunDir * dot(rel, uSunDir);
     float beam = exp(-dot(perp, perp) * 0.032) * smoothstep(3.0, 14.0, dist) * smoothstep(-1.0, 5.5, q.y);
     float streak = 0.62 + 0.38 * sin(perp.x * 0.95 - perp.y * 0.45 + 1.2);
-    col += vec3(0.32, 0.22, 0.10) * beam * streak * uBreak * uSunAmt * 0.58;
+    col += vec3(0.32, 0.22, 0.10) * beam * streak * uBreak * uSunAmt * 0.58 * (1.0 - uOverview * 0.85);
   }
   // shafts in front of the fog (sky pixels too: marched to 30 m)
   if (under < 0.001 && uRays > 0.01) col += sl_canopyRays(uCamPos2, rd, dist) * uRays * uSunAmt * uBreak;
@@ -604,8 +610,8 @@ void main(){
     }
   }
 
-  col += texture2D(tBloom, uv).rgb * 0.12;
-  col += texture2D(tShaft, uv).rgb * vec3(1.0, 0.84, 0.56) * 1.15;
+  col += texture2D(tBloom, uv).rgb * mix(0.12, 0.045, uOverview);
+  col += texture2D(tShaft, uv).rgb * vec3(1.0, 0.84, 0.56) * mix(1.15, 0.55, uOverview);
 
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(col, 0.0);
@@ -614,7 +620,7 @@ void main(){
   float vig = smoothstep(1.30, 0.48, length((uv - 0.5) * vec2(1.0, 1.08)));
   col *= mix(0.76, 1.0, vig);
   float g = fract(sin(dot(uv * vec2(1931.7, 1417.3) + uT, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  col += g * 0.012 * (0.35 + l);
+  col += g * 0.012 * mix(1.0, 0.40, uOverview) * (0.35 + l);
   col = max(col, vec3(0.0045, 0.0058, 0.0048));
   gl_FragColor = vec4(sw_agx(col), 1.0);
   { vec3 c = pow(max(gl_FragColor.rgb, 0.0), vec3(1.0 / 2.2));

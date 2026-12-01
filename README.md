@@ -41,18 +41,22 @@ Built with **TypeScript + Three.js (`0.181`) + WebGL2 + Vite 7 + Blender 4.2** �
 | **Phenacodus Run** | Drink → alert → turn → gallop → return, with planted hooves, articulated limbs, ballistic suspension and shell fur |
 
 ### Walk Mode (street view, human scale)
-Press **`V`** (or *Walk the Gorge* in the rail, or open `http://localhost:5210/?walk`) to stand in the gorge at 1.65 m eye height while the scenario keeps running: walk up to the coiled *Titanoboa*, crouch beside the hunt, wade the shallows.
-- **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`Space`** jump · **`C`** crouch (creature eye level) · **`Q`** duck / dive · **Scroll** lens 20–75° · **`M`** sound · **`F`** strike · **`Esc`** release mouse · **`V`** back to the orbit camera
-- **Gamepad**: left stick move, right stick look, L3 run, B crouch / dive, A jump, LB / RB lens, Start toggles walk mode · **Touch**: left of the screen is a stick, drag the right to look, tap the right to jump
+Choose **Menu → Walk / Explore → Start walking**, press **V**, or open `http://localhost:5210/?walk` to enter the gorge at eye level. In **Walk / Explore**, choose a starting location or enable **Free roam** to see the animals move and react to each other.
+
+- **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`Space`** jump · **`C`** crouch (creature eye level) · **`Q`** duck / dive · **Scroll** lens 20–75° · **`M`** sound · **`F`** strike · **`Esc`** open menu · **`V`** back to the orbit camera
+- **Gamepad**: left stick move, right stick look, L3 run, B crouch / dive, A jump, LB / RB lens, Start opens or closes the pause menu · **Touch**: left of the screen is a stick, drag the right to look, tap the right to jump
 - A game trail is worn into the ground from the bank spawn through the E1 clearing, downstream past the cypress, across the shoal ford and up the right bank. Plants part around you, the shallows ring and splash, and under the surface you see the submerged coils through tannin murk and Snell's window
 - Sound is procedural (WebAudio): the river near you, canopy wind, insects, drips, footsteps by surface, muffled under water; it starts on your first click
 - The body collides with the cypress, logs, boulders, trunks and the live creatures. Jump onto or over deadfall, wade the shallows, and swim across the deep channel to the far bank. Footfalls disturb the water and leave fading prints on mud; the lens autofocuses on what you look at.
-- **Settings** adjusts look sensitivity, head bob, lens and inverted look. Sensitivity, head bob and inverted look persist between visits.
+- **Settings** adjusts look sensitivity, head bob, lens and inverted look. These settings persist between visits. The walking field of view applies when you enter the gorge, and the scroll wheel zooms during a walk.
 
 ![Walk mode](artifacts/lab/walk_v1.jpg)
 
 ### Controls
-- **Orbit / Pan / Zoom**: Left-Drag / Right-Drag / Scroll
+
+Open the pause menu with **Esc**, **P**, or the **Menu** button. The **backquote** key opens **Lab tools** for shading, optics, playback, telemetry, and capture.
+
+- **Orbit / Pan / Zoom**: Left-Drag / Right-Drag / Scroll (zoom smoothly from macro `0.65 m` out to `240 m` to inspect the full self-contained floating Paleocene mini-world island, or choose **W1 Mini World** in **Menu → Scenarios → Bible views**)
 - **`Shift + Left-Click`**: Place interactive scent lure anywhere on mud, rock, log, or river
 - **`Space`**: Play / Pause · **`[` / `]`**: Rewind `-1f` / Advance `+1f` · **`0.25× / 0.5× / 1×`**: Slow-motion inspection
 - **`F`**: Ambush Strike / Hiss · **`S`**: Trigger Crocodile Struggle Burst

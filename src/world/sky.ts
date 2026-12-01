@@ -45,7 +45,21 @@ vec3 sw_sky(vec3 d){
   vec3 col = mix(hor, zen, pow(clamp(y, 1e-4, 1.0), 0.52));
   // Soft oblique warm amber sun-break haze (A1.jpg)
   col += vec3(0.88, 0.72, 0.46) * pow(sd, 5.0) * 0.85 * uBreak;
-  if (y < 0.0) col = mix(hor * 0.78, vec3(0.055, 0.072, 0.058), clamp(-y * 3.5, 0.0, 1.0));
+  if (y < 0.0) {
+    // Crisp layered Paleocene cloud-sea below the floating mini-world island (clean depth & studio contrast)
+    vec3 mistDeep = vec3(0.110, 0.146, 0.152);
+    vec3 mistMid  = vec3(0.285, 0.326, 0.312);
+    float ny = clamp(-y, 0.0, 1.0);
+    vec2 cp = d.xz / (ny + 0.16);
+    float ct = uSkyTime * 0.18;
+    float cn1 = sw_fbm(cp * 0.32 + vec2(ct * 0.012, -ct * 0.009));
+    float cn2 = sw_fbm(cp * 0.85 - vec2(ct * 0.018, ct * 0.011));
+    float billow = smoothstep(0.26, 0.76, cn1 * 0.62 + cn2 * 0.38);
+    vec3 sea = mix(mistDeep, mistMid, billow * (0.42 + 0.58 * (1.0 - ny)));
+    sea += vec3(0.32, 0.25, 0.15) * pow(sd, 3.0) * uBreak * (0.30 + 0.70 * billow) * (1.0 - ny * 0.65);
+    // Match exact horizon color + sun haze at y = 0 so there is zero hard horizon seam when looking low across the island
+    col = mix(col, sea, smoothstep(0.0, 0.26, ny));
+  }
   if (y > -0.02) {
     vec2 p = d.xz / (max(y, 0.0) + 0.10);
     float t = uSkyTime * 0.35;

@@ -11,13 +11,15 @@ await p.goto(process.env.URL ?? 'http://localhost:4210/', { waitUntil: 'load', t
 await p.waitForFunction('window.__lab && window.__lab.ready', { timeout: 120000 });
 await new Promise(r => setTimeout(r, 800));
 await p.screenshot({ path: 'artifacts/probe/walk/ui_orbit.jpg', type: 'jpeg', quality: 85 });
-await p.click('#btn-walk');
+await p.click('#hud-menu');
+await p.click('[data-sec=walk]');
+await p.click('[data-act=walk]');
 await new Promise(r => setTimeout(r, 300));
 const s0 = await p.evaluate(() => window.__lab.walkState());
 await p.screenshot({ path: 'artifacts/probe/walk/ui_walk_enter.jpg', type: 'jpeg', quality: 85 });
 await p.keyboard.down('KeyW'); await new Promise(r => setTimeout(r, 2000)); await p.keyboard.up('KeyW');
 const s1 = await p.evaluate(() => window.__lab.walkState());
-// drag-look (no pointer lock in headless)
+// Send real mouse movement through the canvas look handler.
 await p.mouse.move(800, 450); await p.mouse.down(); await p.mouse.move(600, 430, { steps: 10 }); await p.mouse.up();
 const s2 = await p.evaluate(() => window.__lab.walkState());
 await p.keyboard.down('ShiftLeft'); await p.keyboard.down('KeyD'); await new Promise(r => setTimeout(r, 1200)); await p.keyboard.up('KeyD'); await p.keyboard.up('ShiftLeft');
@@ -37,23 +39,32 @@ assert.ok(s4.fov < s3.fov, 'Wheel zoom changes the lens');
 assert.equal(walking, false, 'V returns to orbit');
 
 // Exercise the shipped settings form and reload the page to check saved preferences.
-await p.click('#btn-walk');
-await p.click('#btn-walk-set');
-assert.equal(await p.$eval('#walk-set', el => el.classList.contains('open')), true);
-for (const [id, value] of [['ws-sens', '1.35'], ['ws-bob', '0'], ['ws-fov', '42']]) {
+await p.keyboard.press('KeyV');
+await p.keyboard.press('KeyP');
+await p.click('[data-sec=settings]');
+for (const [id, value] of [['s-sens', '1.35'], ['s-bob', '0'], ['s-fov', '42']]) {
   await p.$eval(`#${id}`, (el, value) => { el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); }, value);
 }
-await p.click('#ws-inv');
+await p.click('#s-inv');
 assert.equal((await p.evaluate(() => window.__lab.walkState())).fov, 42, 'Lens setting reaches the live camera');
 await p.screenshot({ path: 'artifacts/probe/walk/ui_settings.jpg', type: 'jpeg', quality: 90 });
 await p.reload({ waitUntil: 'load', timeout: 120000 });
 await p.waitForFunction('window.__lab && window.__lab.ready', { timeout: 120000 });
+await p.click('#hud-menu');
+await p.click('[data-sec=settings]');
 const settings = await p.evaluate(() => ({
-  sens: +document.getElementById('ws-sens').value,
-  bob: +document.getElementById('ws-bob').value,
-  invertY: document.getElementById('ws-inv').checked,
+  sens: +document.getElementById('s-sens').value,
+  bob: +document.getElementById('s-bob').value,
+  fov: +document.getElementById('s-fov').value,
+  invertY: document.getElementById('s-inv').checked,
 }));
-assert.deepEqual(settings, { sens: 1.35, bob: 0, invertY: true }, 'Walk preferences survive reload');
+assert.deepEqual(settings, { sens: 1.35, bob: 0, fov: 42, invertY: true }, 'Walk preferences survive reload');
+// Change the preferred lens from orbit, then enter Walk through the menu.
+await p.focus('#s-fov');
+await p.keyboard.press('ArrowRight');
+await p.click('[data-sec=walk]');
+await p.click('[data-act=walk]');
+await p.waitForFunction(() => window.__lab.quality().walk && window.__lab.quality().fov === 43);
 assert.deepEqual(errs, [], 'No console or WebGL errors');
 console.log('PASS live keyboard / mouse / wheel / walk toggle / settings persistence', JSON.stringify(settings));
 } finally {

@@ -18,6 +18,7 @@ import { Renderer } from './core/render';
 import { hdrSkyMean, makeEnvSky, makeSky, SKY } from './world/sky';
 import { loadScans, WORLD } from './world/materials';
 import { buildGorgeArena } from './world/gorge';
+import { WORLD_CENTER, worldSdf } from './world/world_bounds';
 import { makeCanopyFall } from './world/fall';
 import { makeFootprints } from './world/prints';
 import { River, riverCenterX, WATER, waterLevelAt } from './water/river';
@@ -181,9 +182,9 @@ function setFreeRoam(on: boolean) {
   refreshUI();
 }
 world.add(serpent.root);
-fx.add(serpent.drips.mesh, serpent.trails.mesh, serpent.splashes.mesh, serpent.gizmos);
+fx.add(serpent.drips.mesh, serpent.trails.mesh, serpent.splashes.mesh, serpent.gizmos, gorge.islandMist.mesh);
 
-const camera = new PerspectiveCamera(52, 1, 0.06, 400);
+const camera = new PerspectiveCamera(52, 1, 0.06, 900);
 world.add(camera);
 
 // ------------------------------------------------------------------ Walk mode (street-view, human scale)
@@ -274,7 +275,7 @@ addPathLine(gorge.cypressPath.bough.map((n) => n.p), 0x4ef59c, 0.14);
 }
 
 // ------------------------------------------------------------------ camera presets & scenarios
-type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory' | 'G1_flight' | 'H1_falls' | 'I1_brink' | 'J1_point_bar';
+type CamPresetId = 'A1_gorge' | 'B1_bough' | 'C1_macro' | 'D1_emerge' | 'E1_mud' | 'F1_understory' | 'G1_flight' | 'H1_falls' | 'I1_brink' | 'J1_point_bar' | 'W1_world';
 type ShadeMode = 'normal' | 'ao' | 'clay' | 'wire';
 type LightMode = 'forest' | 'studio';
 
@@ -297,6 +298,8 @@ const CAM_PRESETS: Record<CamPresetId, CamPreset> = {
   // lower reach point bar (frame G1), the falls gorge upstream behind
   J1_point_bar: lookFrom({ x: -48.6, z: 44.6 }, -FALLS_H + 1.15, { x: -41.6, z: 41.8 }, -FALLS_H + 0.05, 'J1 Point Bar', 50),
   F1_understory: { lbl: 'F1 Understory', target: [4.2, 0.55, 5.4], yaw: -0.46, pitch: 0.09, dist: 6.2, fov: 50 },
+  // full self-contained Paleocene mini-world floating island overview
+  W1_world:      { lbl: 'W1 Mini World', target: [...WORLD_CENTER] as [number, number, number], yaw: 0.56, pitch: 0.44, dist: 195, fov: 45 },
 };
 
 const SCENARIOS: { id: SerpentScenario; lbl: string; cam: CamPresetId }[] = [
@@ -508,6 +511,85 @@ function seekToTime(targetSec: number) {
 }
 
 const camFocus = new Vector3();
+const _worldCenter = new Vector3(...WORLD_CENTER);
+let lastEffPitch = orbit.pitch;
+function ss(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+/**
+ * Resolve the orbit camera so it never clips beneath terrain or inside conifer canopies when zoomed out,
+ * and smoothly centers the self-contained mini world at full diorama distances (> 95 m) while leaving all
+ * close-up / preset views (dist <= 24 m) untouched.
+ */
+function resolveOrbitCamera() {
+  const dioramaK = ss(95, 185, orbit.dist);
+  camFocus.copy(orbit.target).lerp(_worldCenter, dioramaK).add(orbit.pan);
+  camFocus.x = Math.max(-185, Math.min(65, camFocus.x));
+  camFocus.y = Math.max(-18, Math.min(36, camFocus.y));
+  camFocus.z = Math.max(-60, Math.min(115, camFocus.z));
+
+  const zoomK = ss(24, 42, orbit.dist);
+  let effPitch = orbit.pitch;
+  const sinY = Math.sin(orbit.yaw), cosY = Math.cos(orbit.yaw);
+
+  // Iterate fixed-point pitch clearance along the orbit sphere so camera clears local terrain and (when zoomed out
+  // over the forested island) rises smoothly above the conifer crowns with an unobstructed view into the gorge.
+  for (let iter = 0; iter < 5; iter++) {
+    const cp = Math.cos(effPitch);
+    const cx = camFocus.x + sinY * cp * orbit.dist;
+    const cy = camFocus.y + Math.sin(effPitch) * orbit.dist;
+    const cz = camFocus.z + cosY * cp * orbit.dist;
+    const sdf = worldSdf(cx, cz);
+    const inIsland = 1 - ss(-1.5, 10.0, sdf);
+    if (inIsland <= 0.001) break;
+
+    const gy = gorge.heightAt(cx, cz);
+    const groundMargin = 0.45 + 1.55 * zoomK;
+    let reqY = gy + groundMargin;
+    if (zoomK > 0.001) {
+      let canopyY = gorge.canopyHeightAt(cx, cz) + 5.5;
+      // Also clear foreground treetops right in front of the lens along the sightline toward camFocus
+      const qx = cx + (camFocus.x - cx) * 0.22, qz = cz + (camFocus.z - cz) * 0.22;
+      if (worldSdf(qx, qz) < -2.0) {
+        const fgTop = gorge.canopyHeightAt(qx, qz) + 2.2;
+        const neededCamY = camFocus.y + (fgTop - camFocus.y) / 0.78;
+        if (neededCamY > canopyY) canopyY = canopyY + (neededCamY - canopyY) * 0.75;
+      }
+      reqY = Math.max(reqY, gy + groundMargin + (canopyY - (gy + groundMargin)) * zoomK);
+    }
+    const targetY = cy + (Math.max(cy, reqY) - cy) * inIsland;
+    if (targetY <= cy + 0.02) break;
+    const sinReq = Math.max(-0.94, Math.min(0.975, (targetY - camFocus.y) / Math.max(0.5, orbit.dist)));
+    const nextPitch = Math.max(effPitch, Math.asin(sinReq));
+    if (nextPitch - effPitch < 1e-4) break;
+    effPitch = effPitch + (nextPitch - effPitch) * 0.72;
+  }
+
+  // Final hard guard in case dist is too small to clear a steep slope purely by pitching up
+  const cp = Math.cos(effPitch);
+  let cx = camFocus.x + sinY * cp * orbit.dist;
+  let cy = camFocus.y + Math.sin(effPitch) * orbit.dist;
+  let cz = camFocus.z + cosY * cp * orbit.dist;
+  const sdf = worldSdf(cx, cz);
+  const inIsland = 1 - ss(-1.5, 10.0, sdf);
+  if (inIsland > 0.001) {
+    const gy = gorge.heightAt(cx, cz);
+    const minY = gy + (0.45 + 1.55 * zoomK);
+    const canopyMin = zoomK > 0.001 ? gorge.canopyHeightAt(cx, cz) + 4.0 : minY;
+    const floorY = minY + (Math.max(minY, canopyMin) - minY) * zoomK;
+    const clampedY = cy + (Math.max(cy, floorY) - cy) * inIsland;
+    if (clampedY > cy) {
+      cy = clampedY;
+      effPitch = Math.atan2(cy - camFocus.y, Math.hypot(cx - camFocus.x, cz - camFocus.z));
+    }
+  }
+  lastEffPitch = effPitch;
+  camera.position.set(cx, cy, cz);
+  camera.lookAt(camFocus);
+  camera.fov = orbit.fov;
+  camera.updateProjectionMatrix();
+}
 /** test-only render overrides (parity probe) */
 const qOverride: { rays?: number; refl?: number; sheet?: number; mist?: number } = {};
 const _c3 = new Vector3();
@@ -516,8 +598,11 @@ const _shF = new Vector3(), _shR = new Vector3(), _shU = new Vector3();
 /** Fit a frustum (half-size `half`, centred on `c`) to a shadow light, texel-quantised against shimmer. */
 function fitShadow(light: DirectionalLight, half: number, c: Vector3) {
   const sc = light.shadow.camera;
-  if (Math.abs(sc.right - half) > 0.05) {
+  const lightDist = Math.max(75, half * 1.45);
+  const farNeed = Math.max(180, lightDist * 2.25);
+  if (Math.abs(sc.right - half) > 0.05 || Math.abs(sc.far - farNeed) > 1.0) {
     sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+    sc.far = farNeed;
     sc.updateProjectionMatrix();
   }
   // snap the centre to whole shadow texels IN LIGHT SPACE (across the sun direction): a moving walker / orbit
@@ -527,15 +612,15 @@ function fitShadow(light: DirectionalLight, half: number, c: Vector3) {
   const texel = (half * 2) / light.shadow.mapSize.x;
   const r = Math.round(c.dot(_shR) / texel) * texel, u = Math.round(c.dot(_shU) / texel) * texel, f = c.dot(d);
   light.target.position.copy(d).multiplyScalar(f).addScaledVector(_shR, r).addScaledVector(_shU, u);
-  light.position.copy(d).multiplyScalar(75).add(light.target.position);
+  light.position.copy(d).multiplyScalar(lightDist).add(light.target.position);
   light.shadow.normalBias = Math.max(0.004, half * 0.0016);
 }
 /**
  * Two sun shadow cascades (src/core/cascade.ts). NEAR (sun): the tight hero frustum -- orbit: fitted to the focus
  * distance as before; walk: +-7 m centred ~5 m ahead of the eye, the same texel density the orbit camera gets at the
  * hand-over distance (it used to be ONE +-22 m frustum in walk mode: 3.8x coarser texels, 3.8x the normal bias ->
- * soft, detached shadows = the walk-mode quality dip). FAR (sunFar): +-28 m, so nothing past the near frustum is
- * left unshadowed (the old "hard sunlit band" at a single frustum's edge).
+ * soft, detached shadows = the walk-mode quality dip). FAR (sunFar): +-28 m (expanding up to +-145 m when zoomed out
+ * to cover the entire self-contained mini world).
  */
 function updateHeroShadow() {
   if (walker.active) {
@@ -546,8 +631,10 @@ function updateHeroShadow() {
     _shF.copy(walker.eye).addScaledVector(_c3, 16.0 * ch); _shF.y = walker.feet.y;
     fitShadow(sunFar, 28.0, _shF);
   } else {
-    fitShadow(sun, Math.max(2.6, Math.min(22.0, orbit.dist * 1.45)), camFocus);
-    fitShadow(sunFar, 28.0, camFocus);
+    const nearHalf = orbit.dist <= 22 ? Math.max(2.6, Math.min(22.0, orbit.dist * 1.45)) : Math.min(54.0, 22.0 + (orbit.dist - 22.0) * 0.45);
+    const farHalf = Math.max(28.0, Math.min(145.0, orbit.dist * 1.12));
+    fitShadow(sun, nearHalf, camFocus);
+    fitShadow(sunFar, farHalf, camFocus);
   }
 }
 
@@ -579,16 +666,7 @@ function drawFrame(dt: number) {
     if ((walkFocusN++ % 3) === 0) walkFocusTarget = walker.measureFocus();
     walker.focus += (walkFocusTarget - walker.focus) * Math.min(1, dt * 7);
   } else {
-    camFocus.copy(orbit.target).add(orbit.pan);
-    const cp = Math.cos(orbit.pitch);
-    camera.position.set(
-      camFocus.x + Math.sin(orbit.yaw) * cp * orbit.dist,
-      camFocus.y + Math.sin(orbit.pitch) * orbit.dist,
-      camFocus.z + Math.cos(orbit.yaw) * cp * orbit.dist,
-    );
-    camera.lookAt(camFocus);
-    camera.fov = orbit.fov;
-    camera.updateProjectionMatrix();
+    resolveOrbitCamera();
   }
 
   updateHeroShadow();
@@ -610,9 +688,17 @@ function drawFrame(dt: number) {
   WORLD.uTime.value = simTime;
   if (walker.active) WORLD.uWalker.value.set(walker.feet.x, walker.feet.y, walker.feet.z, 1); else WORLD.uWalker.value.w = 0;
   WORLD.uSunAmt.value = sunBreak;
+  const overviewK = walker.active ? 0 : ss(28, 72, orbit.dist);
+  WORLD.uCamFade.value = walker.active ? 0 : ss(18, 32, orbit.dist);
+  gorge.islandMist.uOverview.value = overviewK;
+  gorge.islandMist.mesh.visible = overviewK > 0.01;
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
-  R.post.uFogDens.value = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+  const baseFog = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
+  R.post.uOverview.value = overviewK;
+  R.post.uFogStart.value = 7.5 + overviewK * Math.max(0, orbit.dist * 1.05 - 7.5);
+  R.post.uFogDens.value = baseFog * (1 - overviewK * 0.93);
+  R.post.uSharp.value = 0.65 + overviewK * 0.34;
   // walk-only canopy shafts: kept, but at 0.55 -- at full strength the veil (+4..10 levels) and its grain were most of
   // the remaining walk-vs-orbit quality gap once the shadow cascades matched (tools/walk_parity.mjs)
   R.post.uRays.value = qOverride.rays ?? (walker.active ? 0.55 : 0);
@@ -625,11 +711,12 @@ function drawFrame(dt: number) {
   R.planarRefl = qOverride.refl !== undefined ? qOverride.refl > 0 : (walker.active || focusD > 2.2);
   R.post.uFocusDist.value = focusD;
   const macroBoost = focusD < 2.4 ? 1.38 : (focusD < 7.0 ? 1.0 : 0.52);
-  // walking: a human eye's depth of field is shallow only up close, so a gentler lens than the wildlife presets
-  const walkK = walker.active ? 0.55 : 1.0;
+  // walking: a human eye's depth of field is shallow only up close; zoomed-out overview switches to crisp infinite landscape focus (0 DoF)
+  const walkK = walker.active ? 0.55 : (1 - ss(24, 48, orbit.dist));
   R.post.uDofAmt.value = (shadeMode === 'normal' || shadeMode === 'clay') ? dofStrength * macroBoost * walkK : 0.0;
 
-  R.render(world, water, fx, camera, simTime);
+  const reflWaterY = (!walker.active && orbit.dist > 30) ? waterLevelAt(camFocus.x, camFocus.z) : undefined;
+  R.render(world, water, fx, camera, simTime, reflWaterY);
   if (sound.ctx) {
     camera.getWorldDirection(_sf);
     // nearest snake joint to the listener (scale rasp when the body slides near you)
@@ -721,6 +808,8 @@ canvas.addEventListener('pointermove', (e) => {
   lastX = e.clientX; lastY = e.clientY;
   if (dragBtn === 0) {
     orbit.yaw -= dx * 0.0065;
+    // Sync pitch if camera was lifted above canopy/terrain so upward drag responds immediately with zero dead-zone
+    if (dy > 0 && orbit.pitch < lastEffPitch) orbit.pitch = lastEffPitch;
     orbit.pitch = Math.max(-1.25, Math.min(1.35, orbit.pitch + dy * 0.0065));
   } else {
     const right = new Vector3(Math.cos(orbit.yaw), 0, -Math.sin(orbit.yaw));
@@ -731,7 +820,7 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (walker.active) { walker.zoom(e.deltaY); return; }
-  orbit.dist = Math.max(0.65, Math.min(60, orbit.dist * Math.exp(e.deltaY * 0.0012)));
+  orbit.dist = Math.max(0.65, Math.min(240, orbit.dist * Math.exp(e.deltaY * 0.0012)));
 }, { passive: false });
 
 // sound starts on the first gesture (browser rule); never in the headless test harness
@@ -884,8 +973,8 @@ menu = new Menu({
   paused: () => paused,
   setPaused: (p) => { paused = p; if (p) walker.clearKeys(); refreshUI(); },
   walkSettings: walker.settings,
-  getFov: () => walker.fov,
-  setFov: (v) => { walker.fov = v; },
+  getFov: () => walker.active ? walker.fov : walker.settings.fov,
+  setFov: (v) => { walker.settings.fov = v; walker.fov = v; },
   saveWalk: () => { try { localStorage.setItem('serpent-lab.walk-settings', JSON.stringify(walker.settings)); } catch { /* private mode */ } },
   quality: () => quality,
   setQuality,
@@ -916,7 +1005,7 @@ function setWalk(on: boolean, atSpawn = false) {
       pitch = -0.06;
     }
     walker.place(x, z, yaw, pitch);
-    walker.fov = 58;
+    walker.fov = walker.settings.fov;
     walker.focus = walkFocusTarget = 6;
     birdFollow = false;
     walker.active = true;
@@ -1053,6 +1142,7 @@ const labApi = {
   },
   walkState() { return walker.state(); },
   copyCam() { return copyCam(); },
+  camPos() { return camera.position.toArray().map((n) => +n.toFixed(3)); },
   savePng() { return savePng(); },
   /** free roam on / off (null = leave); returns the behaviour state */
   freeRoam(on: boolean | null = null) { if (on !== null) setFreeRoam(on); return roam.state(); },

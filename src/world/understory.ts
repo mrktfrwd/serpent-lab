@@ -20,6 +20,7 @@ import { floraMaterial } from './materials';
 import { riverPerpDist } from '../water/river';
 import { distToAnyTrail } from './trails';
 import { fallsField, fallsLevel, inFallsClearing, RAMP } from '../water/falls_field';
+import { worldSdf } from './world_bounds';
 
 export interface UnderstoryCtx {
   root: Group;
@@ -194,6 +195,7 @@ export function buildUnderstory(c: UnderstoryCtx) {
   /** the forest floor proper: dry, off the bank flora, the trails, the E1 clearing and the cypress */
   const floorOk = (x: number, z: number, keepRiver = 6.2, keepTrail = 0.75) => {
     if (Math.abs(x) > 41 || Math.abs(z) > 41) return false;
+    if (worldSdf(x, z) > -2.5) return false;
     if (inFallsClearing(x, z)) return false;
     if (riverPerpDist(x, z) < keepRiver) return false;
     if (heightAt(x, z) - (z > 17 ? fallsLevel(x, z) : 0) < 0.25) return false;   // dry ground above the local water
