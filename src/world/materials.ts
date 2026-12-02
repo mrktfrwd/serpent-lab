@@ -568,7 +568,9 @@ export function floraMaterial(
   cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'bromeliad' | 'litter' | 'horsetail' | 'broadleaf' | 'fern_dense' = 'solid',
 ): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ color: new Color(...tint), roughness: 0.68, metalness: 0.0, side: DoubleSide });
-  if (cutout === 'conifer') m.alphaToCoverage = true;
+  // conifer sprays and ferns are pure cut-outs: coverage goes to alpha-to-coverage (MSAA 4x world target) rather than a
+  // hard per-pixel discard, which crawled / sparkled on every frond edge as the camera moved
+  if (cutout === 'conifer' || cutout === 'fern' || cutout === 'fern_dense') m.alphaToCoverage = true;
   const swayVert = (cutout === 'litter' || cutout === 'moss_cushion') ? '' : /* glsl */ `
     float hFlex = clamp(position.y * 0.55, 0.0, 1.6);
     float phase = position.x * 1.4 + position.z * 1.1;
@@ -701,28 +703,48 @@ export function floraMaterial(
     vec2 q = (vMUv - 0.5) * 2.0;
     float r = length(q);
     if (r > 0.97) discard;
-    float seed = fract(sin(dot(floor(vWPos.xz * 0.35), vec2(12.9898, 78.233))) * 43758.5453);
+    // per-CARD seed (vCardSeed: card id + instance) instead of a world-grid cell: the old cell was ~2.9 m, so a card could
+    // straddle two cells (visible seam) and, with small cards, a dozen neighbours shared one pattern
+    float seed = vCardSeed;
+    // procedural 'mipmapping': uv footprint of one pixel (in q units). Every high-frequency term below is faded to its
+    // mean before it reaches Nyquist, and edges are widened to >= 1 px, so distant sprays resolve to soft lace instead of
+    // the sparkling dot / zig-zag fringe that shimmered as the camera moved (the 4x A2C mask alone cannot resolve it)
+    vec2 fwq = fwidth(vMUv) * 2.0;
+    float px = max(fwq.x, fwq.y);
+    float aa = max(0.012, px * 0.9);
     float ang = atan(q.y, q.x + 1e-5) + r * (0.55 + 0.4 * seed) + seed * 6.2831;
-    float nb = 11.0;
+    float nb = 14.0;
     float a = ang * nb / 6.2831;
     float id = floor(a);
     float fa = (fract(a) - 0.5) * 6.2831 / nb * max(r, 0.05);         // distance to the branchlet axis (uv units)
     float rnd = fract(sin(id * 91.7 + seed * 37.0) * 4375.85);
     float len = 0.62 + 0.33 * rnd;                                        // branchlets of different length
-    float w = mix(0.075, 0.018, clamp(r / len, 0.0, 1.0));
-    float needle = sw_n2(vec2(a * 30.0, r * 70.0) + vWPos.xz * 3.0);
-    float axis = smoothstep(w + 0.012, w - 0.006, abs(fa) - needle * 0.03);
+    float w = mix(0.062, 0.016, clamp(r / len, 0.0, 1.0));
+    float fadeN = 1.0 - smoothstep(0.12, 0.34, px * 70.0);                 // needle edge noise
+    float fadeH = 1.0 - smoothstep(0.14, 0.40, px * 14.0);                 // herringbone side shoots
+    float fadeF = 1.0 - smoothstep(0.10, 0.30, px * 210.0);                // needle striations
+    float needle = mix(0.5, sw_n2(vec2(a * 30.0, r * 70.0) + seed * 71.0), fadeN);
+    float axis = smoothstep(w + aa, w - aa * 0.5, abs(fa) - needle * 0.03 * fadeN);
     float herring = abs(fract(r * 9.0 - abs(fa) * 14.0) - 0.5);           // side shoots angled out along the axis
-    float shoots = smoothstep(0.16, 0.05, herring) * smoothstep(w * 3.2, w * 1.2, abs(fa));
-    float cov = max(axis, shoots * 0.9) * smoothstep(len, len - 0.12, r) * smoothstep(0.02, 0.10, r);
+    float shootM = smoothstep(0.16, 0.05, herring);
+    shootM = mix(0.24, shootM, fadeH);
+    float shoots = shootM * smoothstep(w * 3.2 + aa, w * 1.2, abs(fa));
+    float cov = max(axis, shoots * 0.9) * smoothstep(len, len - max(0.12, aa * 1.5), r) * smoothstep(0.0, 0.06, r);
     cov *= 0.6 + 0.4 * needle;
-    // a card seen edge-on is a hard sliver catching the sky (thin white slashes in the canopy): fade it out
-    cov *= smoothstep(0.06, 0.32, abs(dot(normalize(vWNrm), normalize(cameraPosition - vWPos))));
+    // a card seen edge-on is a hard sliver catching the sky (thin white slashes in the canopy): fade it out. Uses the
+    // geometric (screen-derivative) card normal, since the shading normal is bent below.
+    vec3 ngc = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+    vec3 vdc = normalize(cameraPosition - vWPos);
+    cov *= smoothstep(0.06, 0.32, abs(dot(ngc, vdc)));
     if (cov < 0.06) discard;
     diffuseColor.a = clamp(cov * 1.6, 0.0, 1.0);
+    // shading normal: card normal (facing the viewer) bent halfway toward up. Random-lean flat cards otherwise light as a
+    // salt-and-pepper patchwork of bright / dark facets; a bent normal gives each crown one soft, canopy-like light
+    // gradient and matches the volumetric shading of the rest of the scene
+    sw_nW = normalize(mix(ngc * sign(dot(ngc, vdc)), vec3(0.0, 1.0, 0.0), 0.5));
     // needle-scale shading inside the sprays (close up they painted as flat green): fine striations along each
     // shoot, darker toward the branchlet core, paler new growth at the tips
-    float fine = sw_n2(vec2(a * 150.0 + r * 40.0, r * 210.0));
+    float fine = mix(0.5, sw_n2(vec2(a * 150.0 + r * 40.0, r * 210.0) + seed * 53.0), fadeF);
     float core = smoothstep(w * 1.5, 0.0, abs(fa));
     diffuseColor.rgb *= (0.55 + 0.6 * fine) * (1.0 - 0.35 * core);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.45, 1.05), smoothstep(len - 0.2, len, r) * 0.6);
@@ -762,7 +784,7 @@ export function floraMaterial(
         if (ign > keep) discard;
       }
     }` : ''}`;
-  return inject(m, /* glsl */ `
+  const out = inject(m, /* glsl */ `
     ${nearFade}
     ${cutCode}
     vec3 p = vWPos, n = normalize(vWNrm);
@@ -778,5 +800,22 @@ export function floraMaterial(
     sw_specK = ${cutout === 'litter' ? '1.65' : (cutout === 'fern' || cutout === 'fern_dense') ? '0.52' : cutout === 'broadleaf' ? '0.42' : '0.28'};
     sw_diffK = 1.18;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, `sl-flora-v10-${cutout}-${tint.join('-')}`, swayVert);
+  `, `sl-flora-v11-${cutout}-${tint.join('-')}`, swayVert);
+  if (cutout === 'conifer') {
+    // per-card seed: aCard (vertex attribute set by gorge.ts) + instance id + instance position
+    const base = out.onBeforeCompile;
+    out.onBeforeCompile = (s, r) => {
+      base.call(out, s, r);
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aCard; varying float vCardSeed;')
+        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+          { float sd = aCard * 12.9898 + float(gl_InstanceID) * 4.1414;
+            #ifdef USE_INSTANCING
+            sd += instanceMatrix[3][0] * 0.731 + instanceMatrix[3][2] * 1.173;
+            #endif
+            vCardSeed = fract(sin(sd) * 43758.5453); }`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vCardSeed;');
+    };
+  }
+  return out;
 }

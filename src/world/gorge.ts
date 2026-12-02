@@ -317,21 +317,35 @@ function makeSunMotes(): Points {
   return pts;
 }
 
+/** tag every vertex of a card with its card id (conifer material: per-card seed for the spray pattern) */
+function tagCard(g: BufferGeometry, id: number): BufferGeometry {
+  const n = g.getAttribute('position').count;
+  g.setAttribute('aCard', new BufferAttribute(new Float32Array(n).fill(id), 1));
+  return g;
+}
+
 function makeConiferCanopyGeo(): BufferGeometry {
   const parts: BufferGeometry[] = [];
   // crown starts ~5.5 m up the trunk: cloud-forest conifers self-prune their lower boughs (and at walk scale a 7 m card
-  // at head height read as a flat green slab)
-  for (let tier = 0; tier < 8; tier++) {
-    const u = tier / 7;
+  // at head height read as a flat green slab).
+  // Leaf-scale pass (1 Dec): the crown used to be 8 tiers x 3 cards of up to 7.4 x 6.4 m, so each card's 11 branchlets
+  // were ~3 m long fans (read as giant cut-out hands, and as stiff pale starbursts from the orbit cameras). Same crown
+  // volume, now ~10 tiers of many 1.9-3.0 m branch sprays scattered through the disc with random lean and azimuth.
+  let cid = 0;
+  for (let tier = 0; tier < 10; tier++) {
+    const u = tier / 9;
     const y = 6.3 + u * 10.8;
     const rad = (5.0 - u * 2.5) * (0.9 + (tier % 2) * 0.16);
-    for (let k = 0; k < 3; k++) {
-      const az = k * 2.09 + tier * 0.72;
-      const g = new PlaneGeometry(rad * 1.48, rad * 1.28, 2, 2);
-      g.rotateX(-Math.PI * 0.5 + 0.34 + (k % 2) * 0.14);
-      g.rotateY(az);
-      g.translate(Math.cos(az) * rad * 0.25, y, Math.sin(az) * rad * 0.25);
-      parts.push(prepMesh(g));
+    const nCards = Math.max(4, Math.round(4.6 * rad * rad / 5.2));
+    for (let k = 0; k < nCards; k++) {
+      const h = (m: number) => hash2(tier * 53 + k * 7.31, m);
+      const w = 1.9 + h(1.7) * 1.1;
+      const g = new PlaneGeometry(w, w * (0.82 + h(2.9) * 0.14), 1, 1);
+      g.rotateX(-Math.PI * 0.5 + 0.22 + h(3.3) * 0.62);
+      g.rotateY(h(4.1) * Math.PI * 2);
+      const az = h(5.3) * Math.PI * 2, rr = Math.sqrt(h(6.1)) * rad * 0.82;
+      g.translate(Math.cos(az) * rr, y + (h(7.7) - 0.5) * 1.3, Math.sin(az) * rr);
+      parts.push(tagCard(prepMesh(g), cid++));
     }
   }
   const merged = mergeGeometries(parts, false)!;
@@ -487,13 +501,14 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
         pts.push({ p: q.add(new Vector3(0, li >= 5 ? 0.9 : 0.35, 0)), s: li === 4 ? 1.35 : 1.0 });
       }
     });
-    const cardGeo = new PlaneGeometry(2.2, 2.2, 2, 2);
+    const cardGeo = new PlaneGeometry(2.2, 2.2, 1, 1);
     cardGeo.rotateX(-Math.PI / 2);
+    tagCard(cardGeo, 0);
     const crownMat = floraMaterial([0.085, 0.140, 0.052], 'conifer');
     const mats: Matrix4[] = [];
     const qq = new Quaternion(), e = new Euler(), cp = new Vector3(), cs = new Vector3();
     pts.forEach((c, ci) => {
-      for (let k = 0; k < 9; k++) {
+      for (let k = 0; k < 64; k++) {
         const h = (m: number) => hash2(ci * 17 + k, m);
         const r = 0.35 + h(1.1) * 1.1 * c.s;
         const a = h(2.3) * Math.PI * 2;
@@ -501,7 +516,8 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
         // sprays droop outward from the limb (bald-cypress habit)
         e.set((h(4.1) - 0.5) * 0.7 + Math.sin(a) * 0.35, h(5.3) * Math.PI * 2, (h(6.7) - 0.5) * 0.7 - Math.cos(a) * 0.35);
         qq.setFromEuler(e);
-        const sz = (0.6 + h(7.9) * 0.7) * c.s;
+        // bald-cypress spray scale: 0.5-0.85 m cards (were 1.3-2.9 m: each read as a giant starfish leaf)
+        const sz = (0.23 + h(7.9) * 0.16) * c.s;
         cs.set(sz, sz, sz);
         mats.push(new Matrix4().compose(cp, qq, cs));
       }
