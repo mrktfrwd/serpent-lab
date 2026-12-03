@@ -9,8 +9,8 @@
  *      distances (zero hard mesh intersections, zero cost at close range / walk mode).
  */
 import {
-  BufferAttribute, BufferGeometry, InstancedBufferAttribute, InstancedBufferGeometry,
-  Mesh, NormalBlending, ShaderMaterial, Vector3, type IUniform,
+  BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataTexture, InstancedBufferAttribute, InstancedBufferGeometry,
+  LinearFilter, Mesh, NormalBlending, ShaderMaterial, Vector3, type IUniform,
 } from 'three';
 import { sampleIslandContour } from './world_bounds';
 import { dioramaPlinthMaterial, WORLD } from './materials';
@@ -337,6 +337,8 @@ export class CanopyGrid {
   private readonly nx = 96;
   private readonly nz = 64;
   private readonly data: Float32Array;
+  /** World-space 256x192 canopy shade & macro height-differential AO texture over [x0..x1, z0..z1] */
+  readonly shadeTex: DataTexture;
 
   constructor(trees: { x: number; z: number; r: number; topY: number }[], heightAt: (x: number, z: number) => number) {
     const raw = new Float32Array(this.nx * this.nz);
@@ -387,6 +389,73 @@ export class CanopyGrid {
       out[j * this.nx + i] = Math.max(raw[j * this.nx + i] * 0.90, s / w);
     }
     this.data = out;
+
+    // Bake soft directional ground canopy shade (R) & macro canopy elevation (G) across the entire island!
+    const SW = 256, SH = 192;
+    const shade = new Float32Array(SW * SH);
+    const crownH = new Float32Array(SW * SH);
+    const sdx = (this.x1 - this.x0) / (SW - 1);
+    const sdz = (this.z1 - this.z0) / (SH - 1);
+    // Offset ground shadow slightly away from default oblique sunDir (0.58, 0.48, -0.66)
+    const shOffX = -0.45, shOffZ = 0.52;
+    for (const tr of trees) {
+      if (tr.r < 2.1) continue; // skip small tree-ferns so canopy shade belongs strictly to overstory crowns
+      const gy = heightAt(tr.x, tr.z);
+      const hRel = Math.max(2, tr.topY - gy);
+      // Soft ground shadow disc centered slightly down-sun of the trunk
+      const sx = tr.x + shOffX * hRel * 0.36;
+      const sz = tr.z + shOffZ * hRel * 0.36;
+      const sr = tr.r * 1.18;
+      const i0 = Math.max(0, Math.floor((sx - sr - this.x0) / sdx));
+      const i1 = Math.min(SW - 1, Math.ceil((sx + sr - this.x0) / sdx));
+      const j0 = Math.max(0, Math.floor((sz - sr - this.z0) / sdz));
+      const j1 = Math.min(SH - 1, Math.ceil((sz + sr - this.z0) / sdz));
+      for (let j = j0; j <= j1; j++) {
+        const z = this.z0 + j * sdz;
+        for (let i = i0; i <= i1; i++) {
+          const x = this.x0 + i * sdx;
+          const d = Math.hypot(x - sx, z - sz) / sr;
+          if (d < 1) {
+            const k = (1 - d * d) * (1 - d * d) * 0.72;
+            const idx = j * SW + i;
+            shade[idx] = Math.min(1, shade[idx] + k * (1 - shade[idx] * 0.65));
+          }
+        }
+      }
+      // Crown-top envelope (for inter-tree macro AO)
+      const cr = tr.r * 1.12;
+      const ci0 = Math.max(0, Math.floor((tr.x - cr - this.x0) / sdx));
+      const ci1 = Math.min(SW - 1, Math.ceil((tr.x + cr - this.x0) / sdx));
+      const cj0 = Math.max(0, Math.floor((tr.z - cr - this.z0) / sdz));
+      const cj1 = Math.min(SH - 1, Math.ceil((tr.z + cr - this.z0) / sdz));
+      for (let j = cj0; j <= cj1; j++) {
+        const z = this.z0 + j * sdz;
+        for (let i = ci0; i <= ci1; i++) {
+          const x = this.x0 + i * sdx;
+          const d = Math.hypot(x - tr.x, z - tr.z) / cr;
+          if (d < 1) {
+            const top = tr.topY - d * d * 2.5;
+            const idx = j * SW + i;
+            if (top > crownH[idx]) crownH[idx] = top;
+          }
+        }
+      }
+    }
+    const bytes = new Uint8Array(SW * SH * 4);
+    for (let k = 0; k < SW * SH; k++) {
+      bytes[k * 4] = Math.round(Math.min(1, shade[k]) * 255);
+      // Encode world topY [-10..42 m] -> [0..255]
+      bytes[k * 4 + 1] = Math.round(Math.max(0, Math.min(1, (crownH[k] + 10) / 52)) * 255);
+      bytes[k * 4 + 2] = 0;
+      bytes[k * 4 + 3] = 255;
+    }
+    const tex = new DataTexture(bytes, SW, SH);
+    tex.magFilter = LinearFilter;
+    tex.minFilter = LinearFilter;
+    tex.wrapS = ClampToEdgeWrapping;
+    tex.wrapT = ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    this.shadeTex = tex;
   }
 
   sample(x: number, z: number): number {

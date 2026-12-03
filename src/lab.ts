@@ -591,7 +591,7 @@ function resolveOrbitCamera() {
   camera.updateProjectionMatrix();
 }
 /** test-only render overrides (parity probe) */
-const qOverride: { rays?: number; refl?: number; sheet?: number; mist?: number } = {};
+const qOverride: { rays?: number; refl?: number; sheet?: number; mist?: number; islandMist?: number } = {};
 const _c3 = new Vector3();
 let walkFocusTarget = 6;
 const _shF = new Vector3(), _shR = new Vector3(), _shU = new Vector3();
@@ -691,14 +691,14 @@ function drawFrame(dt: number) {
   const overviewK = walker.active ? 0 : ss(28, 72, orbit.dist);
   WORLD.uCamFade.value = walker.active ? 0 : ss(18, 32, orbit.dist);
   gorge.islandMist.uOverview.value = overviewK;
-  gorge.islandMist.mesh.visible = overviewK > 0.01;
+  gorge.islandMist.mesh.visible = overviewK > 0.01 && (qOverride.islandMist === undefined || qOverride.islandMist > 0);
   SKY.uSkyTime.value = simTime;
   SKY.uBreak.value = sunBreak;
   const baseFog = lightMode === 'studio' ? mistDens * 0.55 : mistDens;
   R.post.uOverview.value = overviewK;
   R.post.uFogStart.value = 7.5 + overviewK * Math.max(0, orbit.dist * 1.05 - 7.5);
   R.post.uFogDens.value = baseFog * (1 - overviewK * 0.93);
-  R.post.uSharp.value = 0.65 + overviewK * 0.34;
+  R.post.uSharp.value = 0.65 + overviewK * 0.16;
   // walk-only canopy shafts: kept, but at 0.55 -- at full strength the veil (+4..10 levels) and its grain were most of
   // the remaining walk-vs-orbit quality gap once the shadow cascades matched (tools/walk_parity.mjs)
   R.post.uRays.value = qOverride.rays ?? (walker.active ? 0.55 : 0);
@@ -1108,6 +1108,8 @@ const labApi = {
   setLight(m: LightMode) { applyLighting(m); refreshUI(); drawFrame(1 / 60); },
   setSun(azDeg: number, brk?: number) { applySunAzimuth(azDeg); if (brk !== undefined) sunBreak = brk; drawFrame(1 / 60); },
   setWater(on: boolean) { waterOn = on; refreshUI(); drawFrame(1 / 60); },
+  /** gorge mist density (Lab tools > Optics slider; default 0.021) */
+  setMist(dens: number) { mistDens = Math.max(0, dens); refreshUI(); drawFrame(1 / 60); },
   setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
   stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },
   stepBack() { stepBackFrame(); drawFrame(1 / 60); return this.state(); },
@@ -1204,7 +1206,7 @@ const labApi = {
     drawFrame(1 / 60);
     return this.state();
   },
-  qOverride(o: { rays?: number; refl?: number; sheet?: number; mist?: number }) { Object.assign(qOverride, o); for (const k of Object.keys(o) as (keyof typeof o)[]) if (o[k] === null) delete qOverride[k]; },
+  qOverride(o: { rays?: number; refl?: number; sheet?: number; mist?: number; islandMist?: number }) { Object.assign(qOverride, o); for (const k of Object.keys(o) as (keyof typeof o)[]) if (o[k] === null) delete qOverride[k]; },
   /** render-quality state (walk / orbit parity probe) */
   quality() {
     const sc = sun.shadow.camera;

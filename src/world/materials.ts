@@ -21,6 +21,8 @@ export const SCAN = {
   tHeadPlates: { value: null as Texture | null }, tHeadNor: { value: null as Texture | null },
   tFern: { value: null as Texture | null }, tFernNor: { value: null as Texture | null },
   tMossTuft: { value: null as Texture | null },
+  tConifer: { value: null as Texture | null }, tConiferNor: { value: null as Texture | null },
+  tBroadleaf: { value: null as Texture | null }, tBroadleafNor: { value: null as Texture | null },
   uScan: { value: 0 } as IUniform<number>,
 };
 
@@ -34,7 +36,7 @@ export async function loadScans(anisotropy = 8) {
     t.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
     return t;
   };
-  const [b, bn, m, mn, s, sn, hp, hn, fa, fn, mt] = await Promise.all([
+  const [b, bn, m, mn, s, sn, hp, hn, fa, fn, mt, cb, cbn, bb, bbn] = await Promise.all([
     one('bark_diff.jpg', true), one('bark_nor.jpg', false),
     one('mud_diff.jpg', true), one('mud_nor.jpg', false),
     one('stone_diff.jpg', true), one('stone_nor.jpg', false),
@@ -43,6 +45,10 @@ export async function loadScans(anisotropy = 8) {
     one('fern_atlas.png', true, ClampToEdgeWrapping, ClampToEdgeWrapping),
     one('fern_nor.png', false, ClampToEdgeWrapping, ClampToEdgeWrapping),
     one('moss_tuft.png', true, ClampToEdgeWrapping, ClampToEdgeWrapping),
+    one('conifer_bough_atlas.png', true, ClampToEdgeWrapping, ClampToEdgeWrapping),
+    one('conifer_bough_nor.png', false, ClampToEdgeWrapping, ClampToEdgeWrapping),
+    one('broadleaf_bough_atlas.png', true, ClampToEdgeWrapping, ClampToEdgeWrapping),
+    one('broadleaf_bough_nor.png', false, ClampToEdgeWrapping, ClampToEdgeWrapping),
   ]);
   SCAN.tBark.value = b; SCAN.tBarkN.value = bn;
   SCAN.tMud.value = m; SCAN.tMudN.value = mn;
@@ -50,6 +56,8 @@ export async function loadScans(anisotropy = 8) {
   SCAN.tHeadPlates.value = hp; SCAN.tHeadNor.value = hn;
   SCAN.tFern.value = fa; SCAN.tFernNor.value = fn;
   SCAN.tMossTuft.value = mt;
+  SCAN.tConifer.value = cb; SCAN.tConiferNor.value = cbn;
+  SCAN.tBroadleaf.value = bb; SCAN.tBroadleafNor.value = bbn;
   SCAN.uScan.value = 1;
 }
 
@@ -80,6 +88,8 @@ export const WORLD = {
   uSunAmt: { value: 0.90 } as IUniform<number>,
   /** worn game-trail mask over the 84 m terrain (R: trodden 0..1) */
   tTrail: { value: null } as IUniform<Texture | null>,
+  /** world-space canopy ground shade (R) & macro canopy-top elevation (G) baked from placed trees */
+  tCanopyShade: { value: null } as IUniform<Texture | null>,
   /** walk mode: walker feet (xyz) + 1 when walking -> plants bend away from the body */
   uWalker: { value: new Vector4(0, -100, 0, 0) } as IUniform<Vector4>,
   /** recent canopy-drip impacts: xz and strength in w. Zero while the orbit cameras are up. */
@@ -109,7 +119,7 @@ float sw_canopyGobo(vec3 wp, vec3 sunDir, float t) {
 const COMMON_PARS = /* glsl */ `
 uniform float uWaterY, uTime, uSunAmt, uCamFade; uniform vec3 uSunDir;
 uniform vec4 uDrips[8];
-uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft, tTrail;
+uniform sampler2D tBark, tBarkN, tMud, tMudN, tStone, tStoneN, tFern, tFernNor, tMossTuft, tConifer, tConiferNor, tBroadleaf, tBroadleafNor, tTrail, tCanopyShade;
 uniform float uScan;
 varying vec3 vWPos; varying vec3 vWNrm; varying vec4 vVCol; varying vec2 vMUv;
 #ifndef SW_NOISE
@@ -310,6 +320,13 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
     }
     sw_diffK = 0.96;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
+    // Soft directional canopy-crown ground shadows & forest-floor occlusion across the entire island!
+    {
+      vec2 csUv = clamp(vec2((p.x + 176.0) / 224.0, (p.z + 48.0) / 152.0), 0.002, 0.998);
+      float treeSh = texture2D(tCanopyShade, csUv).r * (1.0 - sub);
+      sw_gobo *= mix(1.0, 0.34, treeSh);
+      sw_diffK *= mix(1.0, 0.62, treeSh);
+    }
     // Natural mossy-basalt transition right along the outer island cliff brow
     float rimK = smoothstep(-3.2, 0.2, wSdf);
     if (rimK > 0.001) {
@@ -326,7 +343,7 @@ export function gorgeTerrainMaterial(): MeshStandardMaterial {
       sw_specK *= mix(1.0, 0.30, sub);
       roughnessFactor = mix(roughnessFactor, 0.6, sub);
     }
-  `, 'sl-gorge-terrain-v24');
+  `, 'sl-gorge-terrain-v25');
 }
 
 /** Glossy wet-lined craggy volcanic basalt river boulders with velvety olive moss caps (A1/D1/F1). */
@@ -562,16 +579,27 @@ export function fungiMaterial(): MeshStandardMaterial {
   `, 'sl-shelf-fungi-v6');
 }
 
-/** Prehistoric flora using botanical fern_atlas/fern_nor & moss_tuft textures + natural backlit subsurface transmission! */
+/** Prehistoric flora using 2K botanical fern, Metasequoia conifer, broadleaf canopy & moss atlases + backlit SSS! */
 export function floraMaterial(
   tint: [number, number, number] = [0.10, 0.16, 0.06],
-  cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'bromeliad' | 'litter' | 'horsetail' | 'broadleaf' | 'fern_dense' = 'solid',
+  cutout: 'solid' | 'fern' | 'moss' | 'moss_cushion' | 'conifer' | 'canopy_broadleaf' | 'bromeliad' | 'litter' | 'horsetail' | 'broadleaf' | 'fern_dense' = 'solid',
 ): MeshStandardMaterial {
+  const isCanopy = cutout === 'conifer' || cutout === 'canopy_broadleaf';
   const m = new MeshStandardMaterial({ color: new Color(...tint), roughness: 0.68, metalness: 0.0, side: DoubleSide });
-  // conifer sprays and ferns are pure cut-outs: coverage goes to alpha-to-coverage (MSAA 4x world target) rather than a
-  // hard per-pixel discard, which crawled / sparkled on every frond edge as the camera moved
-  if (cutout === 'conifer' || cutout === 'fern' || cutout === 'fern_dense') m.alphaToCoverage = true;
-  const swayVert = (cutout === 'litter' || cutout === 'moss_cushion') ? '' : /* glsl */ `
+  // Keep alphaToCoverage off on the MSAA 4x deferred-depth post-process chain (XeGTAO + DoF + fog):
+  // fractional A2C sub-sample masks write mixed leaf/sky color with single-sample resolved depth, producing
+  // black edge specks and grey bokeh holes; crisp mip-coverage-preserved discard gives 100% color-depth parity!
+  const swayVert = (cutout === 'litter' || cutout === 'moss_cushion') ? '' : isCanopy ? /* glsl */ `
+    // Gentle breeze sway weighted by crown height & outer tip flex (root near trunk stays locked onto 3D branch!)
+    float cFlex = clamp(aCrown.x * 0.75 + aCrown.y * 0.35, 0.0, 1.2);
+    float phase = position.x * 0.7 + position.z * 0.6 + position.y * 0.35;
+    #ifdef USE_INSTANCING
+    phase += instanceMatrix[3][0] * 0.45 + instanceMatrix[3][2] * 0.41;
+    #endif
+    transformed.x += sin(uTime * 1.15 + phase) * 0.055 * cFlex;
+    transformed.z += cos(uTime * 0.90 + phase * 1.25) * 0.038 * cFlex;
+    transformed.y += sin(uTime * 1.45 + phase * 0.8) * 0.022 * cFlex;
+  ` : /* glsl */ `
     float hFlex = clamp(position.y * 0.55, 0.0, 1.6);
     float phase = position.x * 1.4 + position.z * 1.1;
     #ifdef USE_INSTANCING
@@ -601,23 +629,37 @@ export function floraMaterial(
   `;
 
   const cutCode = (cutout === 'fern' || cutout === 'fern_dense') ? /* glsl */ `
+    // Compute all screen-space derivatives in uniform control flow BEFORE any discard (prevents Metal quad NaNs!)
+    vec3 fDPdx = dFdx(vWPos), fDPdy = dFdy(vWPos);
+    vec2 fDUdx = dFdx(vMUv), fDUdy = dFdy(vMUv);
+    vec2 fPx = (abs(fDUdx) + abs(fDUdy)) * 2048.0;
+    float fMip = clamp(log2(max(max(fPx.x, fPx.y), 1.0)), 0.0, 6.0);
     vec4 fTex = texture2D(tFern, vMUv);
+    float fAlpha = fTex.a * (1.0 + fMip * 0.14);
     ${cutout === 'fern_dense' ? `
     // forest-floor ferns: a second, lower rank of pinnae half a pinna-spacing along (shaded under the first) fills the
     // gaps, so a dense patch reads as overlapping fronds rather than zebra stripes of black floor between pinnae
-    if (fTex.a < 0.42) {
-      vec4 f2 = texture2D(tFern, vMUv + vec2(0.0, 0.021));
-      if (f2.a < 0.42) discard;
-      fTex = vec4(f2.rgb * 0.66, f2.a);
-    }` : 'if (fTex.a < 0.42) discard;'}
-    // Perturb leaf normal with botanical pinnate rachis & lateral veins!
+    if (fAlpha < 0.44) {
+      vec4 f2 = texture2D(tFern, vMUv + vec2(0.0, 0.020));
+      float f2a = f2.a * (1.0 + fMip * 0.14);
+      if (f2a < 0.44) discard;
+      fTex = vec4(f2.rgb * 0.68, f2a);
+    }` : 'if (fAlpha < 0.44) discard;'}
+    // NaN-proof Gram-Schmidt tangent frame for 2K botanical bipinnate rachis & lateral veins!
     vec3 fn = texture2D(tFernNor, vMUv).xyz * 2.0 - 1.0;
-    vec3 dPdx = dFdx(vWPos), dPdy = dFdy(vWPos);
-    vec2 dUdx = dFdx(vMUv), dUdy = dFdy(vMUv);
-    float det = dUdx.x * dUdy.y - dUdx.y * dUdy.x;
-    vec3 T = normalize((dPdx * dUdy.y - dPdy * dUdx.y) * sign(det + 1e-7) + vec3(1e-5, 0.0, 0.0));
-    vec3 B = normalize(cross(normalize(vWNrm), T));
-    sw_nW = normalize(normalize(vWNrm) + (T * fn.x + B * fn.y) * 0.55);
+    vec3 fN0 = dot(vWNrm, vWNrm) > 1e-8 ? normalize(vWNrm) : vec3(0.0, 1.0, 0.0);
+    float fDet = fDUdx.x * fDUdy.y - fDUdx.y * fDUdy.x;
+    vec3 fRawT = (fDPdx * fDUdy.y - fDPdy * fDUdx.y) * (fDet < 0.0 ? -1.0 : 1.0);
+    fRawT -= fN0 * dot(fRawT, fN0);
+    float fTL2 = dot(fRawT, fRawT);
+    if (fTL2 > 1e-8) {
+      vec3 T = fRawT * inversesqrt(fTL2);
+      vec3 B = cross(fN0, T);
+      vec3 fNP = fN0 + (T * fn.x + B * fn.y) * (0.56 * (1.0 - fMip * 0.08));
+      sw_nW = dot(fNP, fNP) > 1e-6 ? normalize(fNP) : fN0;
+    } else {
+      sw_nW = fN0;
+    }
     // tint (and per-instance colour) relative to the original bank-fern tint: 1.0 for the bank ferns
     diffuseColor.rgb = fTex.rgb * 1.05 * (diffuseColor.rgb / vec3(0.09, 0.17, 0.05));
     // the atlas is a touch lime for this palette (backlit from below it read neon): pull ~18 % toward its luminance
@@ -696,64 +738,65 @@ export function floraMaterial(
     float vein = smoothstep(0.09, 0.0, abs(q.x));
     float rnd = sw_h21(floor(vWPos.xz * 12.0));
     diffuseColor.rgb = mix(vec3(0.032, 0.022, 0.011), vec3(0.068, 0.044, 0.018), rnd) * (0.80 + 0.25 * vein);
-  ` : cutout === 'conifer' ? /* glsl */ `
-    // Radiating branchlet sprays (walk mode looks up into these): 11 curling branchlets per card, herringbone side
-    // shoots, needle-fine ragged edges, gaps of sky between them. Coverage goes to alpha-to-coverage (MSAA-smoothed lace
-    // instead of hard noise blobs that read as camouflage patches from below).
-    vec2 q = (vMUv - 0.5) * 2.0;
-    float r = length(q);
-    if (r > 0.97) discard;
-    // per-CARD seed (vCardSeed: card id + instance) instead of a world-grid cell: the old cell was ~2.9 m, so a card could
-    // straddle two cells (visible seam) and, with small cards, a dozen neighbours shared one pattern
-    float seed = vCardSeed;
-    // procedural 'mipmapping': uv footprint of one pixel (in q units). Every high-frequency term below is faded to its
-    // mean before it reaches Nyquist, and edges are widened to >= 1 px, so distant sprays resolve to soft lace instead of
-    // the sparkling dot / zig-zag fringe that shimmered as the camera moved (the 4x A2C mask alone cannot resolve it)
-    vec2 fwq = fwidth(vMUv) * 2.0;
-    float px = max(fwq.x, fwq.y);
-    float aa = max(0.012, px * 0.9);
-    float ang = atan(q.y, q.x + 1e-5) + r * (0.55 + 0.4 * seed) + seed * 6.2831;
-    float nb = 14.0;
-    float a = ang * nb / 6.2831;
-    float id = floor(a);
-    float fa = (fract(a) - 0.5) * 6.2831 / nb * max(r, 0.05);         // distance to the branchlet axis (uv units)
-    float rnd = fract(sin(id * 91.7 + seed * 37.0) * 4375.85);
-    float len = 0.62 + 0.33 * rnd;                                        // branchlets of different length
-    float w = mix(0.062, 0.016, clamp(r / len, 0.0, 1.0));
-    float fadeN = 1.0 - smoothstep(0.12, 0.34, px * 70.0);                 // needle edge noise
-    float fadeH = 1.0 - smoothstep(0.14, 0.40, px * 14.0);                 // herringbone side shoots
-    float fadeF = 1.0 - smoothstep(0.10, 0.30, px * 210.0);                // needle striations
-    float needle = mix(0.5, sw_n2(vec2(a * 30.0, r * 70.0) + seed * 71.0), fadeN);
-    float axis = smoothstep(w + aa, w - aa * 0.5, abs(fa) - needle * 0.03 * fadeN);
-    float herring = abs(fract(r * 9.0 - abs(fa) * 14.0) - 0.5);           // side shoots angled out along the axis
-    float shootM = smoothstep(0.16, 0.05, herring);
-    shootM = mix(0.24, shootM, fadeH);
-    float shoots = shootM * smoothstep(w * 3.2 + aa, w * 1.2, abs(fa));
-    float cov = max(axis, shoots * 0.9) * smoothstep(len, len - max(0.12, aa * 1.5), r) * smoothstep(0.0, 0.06, r);
-    cov *= 0.6 + 0.4 * needle;
-    // a card seen edge-on is a hard sliver catching the sky (thin white slashes in the canopy): fade it out. Uses the
-    // geometric (screen-derivative) card normal, since the shading normal is bent below.
-    vec3 ngc = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
-    vec3 vdc = normalize(cameraPosition - vWPos);
-    cov *= smoothstep(0.06, 0.32, abs(dot(ngc, vdc)));
-    if (cov < 0.06) discard;
-    diffuseColor.a = clamp(cov * 1.6, 0.0, 1.0);
-    // shading normal: card normal (facing the viewer) bent halfway toward up. Random-lean flat cards otherwise light as a
-    // salt-and-pepper patchwork of bright / dark facets; a bent normal gives each crown one soft, canopy-like light
-    // gradient and matches the volumetric shading of the rest of the scene
-    sw_nW = normalize(mix(ngc * sign(dot(ngc, vdc)), vec3(0.0, 1.0, 0.0), 0.5));
-    // needle-scale shading inside the sprays (close up they painted as flat green): fine striations along each
-    // shoot, darker toward the branchlet core, paler new growth at the tips
-    float fine = mix(0.5, sw_n2(vec2(a * 150.0 + r * 40.0, r * 210.0) + seed * 53.0), fadeF);
-    float core = smoothstep(w * 1.5, 0.0, abs(fa));
-    diffuseColor.rgb *= (0.55 + 0.6 * fine) * (1.0 - 0.35 * core);
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.45, 1.05), smoothstep(len - 0.2, len, r) * 0.6);
+  ` : isCanopy ? /* glsl */ `
+    // 2K Botanical Bough Atlas (${cutout === 'conifer' ? 'Metasequoia / Bald-Cypress' : 'Paleocene Cloud-Forest Broadleaf'})
+    // Compute ALL derivatives in uniform control flow BEFORE any discard so Metal 2x2 quads never produce NaNs!
+    vec3 cDPdx = dFdx(vWPos), cDPdy = dFdy(vWPos);
+    vec2 cDUdx = dFdx(vMUv), cDUdy = dFdy(vMUv);
+    vec2 bPx = (abs(cDUdx) + abs(cDUdy)) * 2048.0;
+    float bMip = clamp(log2(max(max(bPx.x, bPx.y), 1.0)), 0.0, 6.5);
+    vec4 bTex = texture2D(${cutout === 'conifer' ? 'tConifer' : 'tBroadleaf'}, vMUv);
+    // Boost alpha coverage gently at far mip levels (Frostbite/Unreal alpha-mip-preservation) so leaves never thin or fizz
+    float bAlpha = bTex.a * (1.0 + bMip * ${cutout === 'conifer' ? '0.26' : '0.22'});
+    if (bAlpha < 0.44) discard;
+
+    // NaN-proof Gram-Schmidt 2K tangent-space botanical normal map blended onto baked volumetric crown dome normal!
+    // Micro (< 15 m): razor-sharp needle plumes, midribs & tilted leaves; Macro (> 60 m): sculptural 3D crown domes!
+    vec3 bn = texture2D(${cutout === 'conifer' ? 'tConiferNor' : 'tBroadleafNor'}, vMUv).xyz * 2.0 - 1.0;
+    vec3 domeN = dot(vWNrm, vWNrm) > 1e-8 ? normalize(vWNrm) : vec3(0.0, 1.0, 0.0);
+    float cDet = cDUdx.x * cDUdy.y - cDUdx.y * cDUdy.x;
+    vec3 cRawT = (cDPdx * cDUdy.y - cDPdy * cDUdx.y) * (cDet < 0.0 ? -1.0 : 1.0);
+    cRawT -= domeN * dot(cRawT, domeN);
+    float cTL2 = dot(cRawT, cRawT);
+    float norAmt = ${cutout === 'conifer' ? '0.58' : '0.72'} * (1.0 - smoothstep(2.5, 6.0, bMip) * 0.55);
+    if (cTL2 > 1e-8) {
+      vec3 T = cRawT * inversesqrt(cTL2);
+      vec3 B = cross(domeN, T);
+      vec3 cNP = domeN + (T * bn.x + B * bn.y) * norAmt;
+      sw_nW = dot(cNP, cNP) > 1e-6 ? normalize(cNP) : domeN;
+    } else {
+      sw_nW = domeN;
+    }
+
+    // Rich volumetric crown depth AO (vCrown.x), sunlit apex warmth (vCrown.y), and per-cluster micro-variation (vCrown.z)
+    // Multiply cleanly with per-instance species tint (diffuseColor.rgb holds material tint * instanceColor)
+    float crownAo = clamp(vCrown.x, 0.16, 1.0);
+    float crownH  = clamp(vCrown.y, 0.0, 1.0);
+    float toneVar = vCrown.z;
+    // Macro inter-tree canopy occlusion: lower crowns tucked beside taller emergents sit deeper in humid forest shade!
+    vec2 csUv = clamp(vec2((vWPos.x + 176.0) / 224.0, (vWPos.z + 48.0) / 152.0), 0.002, 0.998);
+    float localTopY = texture2D(tCanopyShade, csUv).g * 52.0 - 10.0;
+    float macroOccl = mix(1.0, 0.56, smoothstep(1.2, 8.5, localTopY - vWPos.y));
+    // Slight macro relief variation across the island forest canopy so neighboring stands separate cleanly from 200 m above
+    float macroPatch = sw_fbm(vWPos.xz * 0.055 + 3.1);
+    vec3 leafCol = bTex.rgb * diffuseColor.rgb * ${cutout === 'conifer' ? '1.34' : '1.40'};
+    // Subtle organic shift between deep cool inner forest olive and warm sunlit outer crown-crest foliage
+    vec3 crestWarm = leafCol * vec3(1.16, 1.22, 0.90);
+    leafCol = mix(leafCol, crestWarm, smoothstep(0.42, 0.96, crownH) * smoothstep(0.46, 0.94, crownAo) * 0.48);
+    leafCol *= (0.86 + 0.28 * toneVar) * (0.88 + 0.24 * macroPatch);
+    // Deep crown-interior self-occlusion + macro inter-tree occlusion
+    float aoCurve = pow(crownAo, 1.32) * macroOccl;
+    diffuseColor.rgb = leafCol * mix(0.24, 1.12, aoCurve);
   ` : '';
 
   const roughExpr = cutout === 'bromeliad'
     ? '0.36 + 0.12 * varN'
     : cutout === 'broadleaf'
       ? '0.34 + 0.16 * varN'
+    : cutout === 'canopy_broadleaf'
+      ? '0.62 + 0.14 * varN'
+    : cutout === 'conifer'
+      ? '0.76 + 0.12 * varN'
     : cutout === 'litter'
       ? '0.18 + 0.14 * varN'
       : (cutout === 'fern' || cutout === 'fern_dense')
@@ -775,18 +818,39 @@ export function floraMaterial(
       vec2 dq = gl_FragCoord.xy + 5.588238 * mod(floor(uTime * 60.0), 64.0);
       float ign = fract(52.9829189 * fract(dot(dq, vec2(0.06711056, 0.00583715))));
       if (keep < 0.999 && ign > keep) discard;
-    }${cutout === 'conifer' ? `
+    }${isCanopy ? `
     else if (uCamFade > 0.01) {
+      // Only dissolve leaves actually grazing the lens (< 2.6 m) so midground crowns never stipple!
       float camD = length(vWPos - cameraPosition);
-      float keep = mix(1.0, smoothstep(2.0, 8.0, camD), uCamFade);
+      float keep = mix(1.0, smoothstep(0.9, 2.6, camD), uCamFade);
       if (keep < 0.999) {
         float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         if (ign > keep) discard;
       }
     }` : ''}`;
-  const out = inject(m, /* glsl */ `
-    ${nearFade}
-    ${cutCode}
+
+  const canopyShadeBlock = isCanopy ? /* glsl */ `
+    vec3 p = vWPos, n = normalize(sw_nW);
+    float varN = sw_fbm(p.xz * 0.42 + p.y * 0.35);
+    float aoK = clamp(vCrown.x, 0.16, 1.0);
+    vec3 base = diffuseColor.rgb;
+    vec3 vd = normalize(cameraPosition - p);
+    // Physically grounded backlit subsurface transmission: warm emerald-olive glow when looking UP through sunlit outer
+    // foliage toward the sun-break in walk mode, zero washed-out white frost glare on crown crests!
+    float backSun = pow(max(1e-4, dot(-vd, uSunDir)), 3.2) * (0.28 * aoK);
+    float lookUp = smoothstep(0.10, -0.45, vd.y);
+    float sssAmt = (0.06 + 0.26 * lookUp) * aoK * (0.45 + 0.55 * vCrown.y);
+    sw_emissive += base * (vec3(0.14, 0.22, 0.08) * sssAmt * 0.38 + vec3(0.32, 0.40, 0.12) * backSun * uSunAmt);
+    diffuseColor.rgb = max(base, vec3(0.008));
+    roughnessFactor = ${roughExpr};
+    // Matte-satin organic foliage specular (eliminates pale chalky silver-white glare on upper sun-facing crowns!)
+    sw_specK = ${cutout === 'canopy_broadleaf' ? '0.16' : '0.10'} * mix(0.25, 1.0, aoK);
+    sw_dspecK = ${cutout === 'canopy_broadleaf' ? '0.18' : '0.11'} * mix(0.25, 1.0, aoK);
+    // Volumetric crown AO attenuates indirect sky bounce inside deep interior crevices -> deep 3D aerial separation!
+    sw_diffK = mix(0.44, 1.16, aoK);
+    // Upper canopy sits in rich oblique sun-break; lower tucked crowns pick up macro inter-tree shade
+    sw_gobo = mix(0.62, 1.16, clamp(vCrown.y * 0.62 + aoK * 0.44, 0.0, 1.0)) * macroOccl;
+  ` : /* glsl */ `
     vec3 p = vWPos, n = normalize(vWNrm);
     float varN = sw_fbm(p.xz * 0.65 + p.y * 0.55);
     float tipGlow = smoothstep(0.35, 0.95, vMUv.y) * 0.22;
@@ -800,21 +864,22 @@ export function floraMaterial(
     sw_specK = ${cutout === 'litter' ? '1.65' : (cutout === 'fern' || cutout === 'fern_dense') ? '0.52' : cutout === 'broadleaf' ? '0.42' : '0.28'};
     sw_diffK = 1.18;
     sw_gobo = sw_canopyGobo(p, uSunDir, uTime);
-  `, `sl-flora-v11-${cutout}-${tint.join('-')}`, swayVert);
-  if (cutout === 'conifer') {
-    // per-card seed: aCard (vertex attribute set by gorge.ts) + instance id + instance position
+  `;
+
+  const out = inject(m, /* glsl */ `
+    ${cutCode}
+    ${nearFade}
+    ${canopyShadeBlock}
+  `, `sl-flora-v14-${cutout}-${tint.join('-')}`, swayVert);
+  if (isCanopy) {
+    // Pass custom `aCrown = vec3(ao, heightGrad, toneSeed)` cleanly without colliding with Three.js vertexColors / instanceColor
     const base = out.onBeforeCompile;
     out.onBeforeCompile = (s, r) => {
       base.call(out, s, r);
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aCard; varying float vCardSeed;')
-        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
-          { float sd = aCard * 12.9898 + float(gl_InstanceID) * 4.1414;
-            #ifdef USE_INSTANCING
-            sd += instanceMatrix[3][0] * 0.731 + instanceMatrix[3][2] * 1.173;
-            #endif
-            vCardSeed = fract(sin(sd) * 43758.5453); }`);
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vCardSeed;');
+        .replace('#include <common>', '#include <common>\nattribute vec3 aCrown; varying vec3 vCrown;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n          vCrown = aCrown;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCrown;');
     };
   }
   return out;

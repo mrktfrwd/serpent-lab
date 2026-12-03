@@ -12,15 +12,21 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "textures": "node tools/fetch-textures.mjs",
-    "verify": "node tools/verify.mjs"
+    "verify": "node tools/verify.mjs",
+    "cf:dry-run": "npm run build && cf deploy ./dist --dry-run",
+    "cf:preview": "npm run build && cf previews deploy ./dist",
+    "cf:deploy": "npm run build && cf deploy ./dist"
   },
-  "engines": { "node": ">=20.19.0" },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "dependencies": {
     "three": "0.181.2",
     "three-mesh-bvh": "^0.9.18"
   },
   "devDependencies": {
     "@types/three": "^0.181.0",
+    "cf": "^1.0.0-rc.7",
     "puppeteer-core": "^25.16.0",
     "typescript": "5.9",
     "vite": "^7.3.8"

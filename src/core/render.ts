@@ -335,9 +335,17 @@ void main(){
   vec3 P = vpTc(tc0); float dist = -P.z;
   if (dist < 0.25) { gl_FragColor = vec4(1.0, 1.0, dist, 1.0); return; }
   vec3 pR = vpTc(tc0 + vec2(1.0, 0.0)), pL = vpTc(tc0 - vec2(1.0, 0.0)), pU = vpTc(tc0 + vec2(0.0, 1.0)), pD = vpTc(tc0 - vec2(0.0, 1.0));
+  float dzX = min(abs(pR.z - P.z), abs(P.z - pL.z));
+  float dzY = min(abs(pU.z - P.z), abs(P.z - pD.z));
+  // Isolated 1-px foliage tips / fern pinnules silhouetted against distant sky or mist have no continuous local plane:
+  // finite-difference cross(dX, dY) degenerates into NaN / black AO dots -> return clean unoccluded AO on thin strands!
+  if (dzX > dist * 0.14 || dzY > dist * 0.14) { gl_FragColor = vec4(1.0, 1.0, dist, 1.0); return; }
   vec3 dX = abs(pR.z - P.z) < abs(P.z - pL.z) ? pR - P : P - pL;
   vec3 dY = abs(pU.z - P.z) < abs(P.z - pD.z) ? pU - P : P - pD;
-  vec3 V = normalize(-P); vec3 N = normalize(cross(dX, dY)); if (dot(N, V) < 0.0) N = -N;
+  vec3 V = normalize(-P);
+  vec3 cr = cross(dX, dY);
+  vec3 N = dot(cr, cr) > 1e-10 ? normalize(cr) : V;
+  if (dot(N, V) < 0.0) N = -N;
   float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float ign2 = fract(ign * 1.6180339 + 0.31);
   float R = mix(0.85, 3.2, clamp(dist / 60.0, 0.0, 1.0));
@@ -518,7 +526,9 @@ void main(){
 
   if (coc0 > 0.045) {
     vec4 dofS = texture2D(tDof, uv);
-    col = mix(col, dofS.rgb, smoothstep(0.045, 0.24, coc0));
+    // Guard against half-res bilinear bleed from in-focus (dofS.a == 0) dark pre-fog foliage onto out-of-focus sky edges!
+    float dofW = smoothstep(0.045, 0.24, coc0) * smoothstep(0.03, 0.18, dofS.a) * (d >= 0.9999 ? 0.0 : 1.0);
+    col = mix(col, dofS.rgb, dofW);
   } else {
     // Contrast-adaptive sharpen (CAS) on razor-sharp in-focus scales, eyes & bark!
     vec3 cN = texture2D(tC, uv + vec2(0.0, uPx.y)).rgb, cS = texture2D(tC, uv - vec2(0.0, uPx.y)).rgb;
@@ -568,6 +578,9 @@ void main(){
     float sd = max(dot(rd, uSunDir), 1e-4);
     vec3 fc = vec3(0.24, 0.28, 0.26) + vec3(0.66, 0.50, 0.26) * pow(sd, 3.6) * 0.85 * uBreak;
     col = mix(col, fc * (0.64 + 0.36 * uSunAmt), clamp(max(min(fog, fogCap), keelMist), 0.0, 0.94));
+  }
+  // Volumetric oblique amber sun-break shaft runs smoothly across both distant foliage AND sky gaps between branches
+  if (under < 0.001) {
     vec3 beamOrigin = vec3(6.5, 4.0, -7.5);
     float tBeam = clamp(dot(beamOrigin - uCamPos2, rd), 4.0, min(dist, 34.0));
     vec3 q = uCamPos2 + rd * tBeam;

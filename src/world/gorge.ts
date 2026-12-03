@@ -5,7 +5,7 @@
  *   - Glossy wet decaying leaf litter & forest twigs scattered around the E1 mud constriction clearing
  *   - Rich dark understory framing behind C1 macro skull + mossy foreground boulder haul for D1
  */
-import { Euler, DataTexture, LinearFilter,
+import { Color, Euler, DataTexture, LinearFilter,
   AdditiveBlending, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
   InstancedMesh, Matrix4, Mesh, PlaneGeometry, Points, Quaternion, Ray, ShaderMaterial, Vector3,
 } from 'three';
@@ -24,6 +24,7 @@ const POOL_RIM_C = POOL_W - 2.5;
 import { makeFallsLandform } from './falls';
 import { worldSdf } from './world_bounds';
 import { CanopyGrid, makeDioramaPlinth, makeIslandMist, type IslandMist } from './diorama';
+import { buildHeroCypressCrownGeo, buildTreeArchetypes } from './trees';
 
 export interface Occluder { x: number; z: number; r: number; y0: number; y1: number }
 export interface SpineNode { p: Vector3; r: number }
@@ -317,75 +318,6 @@ function makeSunMotes(): Points {
   return pts;
 }
 
-/** tag every vertex of a card with its card id (conifer material: per-card seed for the spray pattern) */
-function tagCard(g: BufferGeometry, id: number): BufferGeometry {
-  const n = g.getAttribute('position').count;
-  g.setAttribute('aCard', new BufferAttribute(new Float32Array(n).fill(id), 1));
-  return g;
-}
-
-function makeConiferCanopyGeo(): BufferGeometry {
-  const parts: BufferGeometry[] = [];
-  // crown starts ~5.5 m up the trunk: cloud-forest conifers self-prune their lower boughs (and at walk scale a 7 m card
-  // at head height read as a flat green slab).
-  // Leaf-scale pass (1 Dec): the crown used to be 8 tiers x 3 cards of up to 7.4 x 6.4 m, so each card's 11 branchlets
-  // were ~3 m long fans (read as giant cut-out hands, and as stiff pale starbursts from the orbit cameras). Same crown
-  // volume, now ~10 tiers of many 1.9-3.0 m branch sprays scattered through the disc with random lean and azimuth.
-  let cid = 0;
-  for (let tier = 0; tier < 10; tier++) {
-    const u = tier / 9;
-    const y = 6.3 + u * 10.8;
-    const rad = (5.0 - u * 2.5) * (0.9 + (tier % 2) * 0.16);
-    const nCards = Math.max(4, Math.round(4.6 * rad * rad / 5.2));
-    for (let k = 0; k < nCards; k++) {
-      const h = (m: number) => hash2(tier * 53 + k * 7.31, m);
-      const w = 1.9 + h(1.7) * 1.1;
-      const g = new PlaneGeometry(w, w * (0.82 + h(2.9) * 0.14), 1, 1);
-      g.rotateX(-Math.PI * 0.5 + 0.22 + h(3.3) * 0.62);
-      g.rotateY(h(4.1) * Math.PI * 2);
-      const az = h(5.3) * Math.PI * 2, rr = Math.sqrt(h(6.1)) * rad * 0.82;
-      g.translate(Math.cos(az) * rr, y + (h(7.7) - 0.5) * 1.3, Math.sin(az) * rr);
-      parts.push(tagCard(prepMesh(g), cid++));
-    }
-  }
-  const merged = mergeGeometries(parts, false)!;
-  merged.computeVertexNormals();
-  return merged;
-}
-
-function makeBgTrunkGeo(): BufferGeometry {
-  const parts: BufferGeometry[] = [];
-  // Tapered cloud-forest spire trunk tucked cleanly inside conifer canopy cone (zero bare sticks poking into mist!)
-  // 18 sides, 10 rings + a buttressed root flare: walk mode stands right next to these
-  const trunk = new CylinderGeometry(0.08, 0.92, 15.6, 18, 10);
-  const pa = trunk.getAttribute('position');
-  for (let i = 0; i < pa.count; i++) {
-    const x = pa.getX(i), y = pa.getY(i) + 7.8, z = pa.getZ(i);
-    const u = Math.max(0, Math.min(1, y / 15.6));
-    const ang = Math.atan2(z, x);
-    const flare = 1 + 0.55 * Math.max(0, 1 - u / 0.09) ** 2 * (0.75 + 0.25 * Math.sin(ang * 4 + 1.3));
-    const flute = flare * (1 + 0.16 * Math.sin(ang * 7 + u * 2.5) * ((1 - u) ** 1.5) + 0.05 * Math.sin(ang * 13 + u * 9));
-    const bendX = Math.sin(u * 2.6) * 0.28;
-    pa.setXYZ(i, x * flute + bendX, y - 0.8, z * flute);
-  }
-  trunk.computeVertexNormals();
-  parts.push(prepMesh(trunk));
-  for (let b = 0; b < 3; b++) {
-    const by = 4.6 + b * 2.4;
-    const az = b * 2.2 + 0.4;
-    const blen = 2.0 - b * 0.38;
-    const limb = new CylinderGeometry(0.03, 0.13, blen, 5, 2);
-    limb.translate(0, blen * 0.5, 0);
-    limb.rotateZ(1.22);
-    limb.rotateY(az);
-    limb.translate(0, by, 0);
-    parts.push(prepMesh(limb));
-  }
-  const merged = mergeGeometries(parts, false)!;
-  merged.computeVertexNormals();
-  return merged;
-}
-
 export async function buildGorgeArena(): Promise<GorgeArena> {
   const root = new Group();
   const collideParts: BufferGeometry[] = [];
@@ -475,55 +407,13 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
     return h ? { y: h.point.y, ny: h.face ? h.face.normal.y : 1 } : null;
   };
 
-  // 2a. Hero cypress crown (walk mode looked up at bare stubs): drooping feathery needle sprays (bald-cypress
-  // foliage) on the outer halves of the four upper boughs, the trunk top, and above the far end of the river bough and
-  // its fork (clear of the coil zone). Same needle-spray card shader as the forest conifers; no cast shadow (card
-  // shadows read as rectangles), the canopy dapple carries the light.
+  // 2a. Hero cypress crown: curved 3D feathery Metasequoia bough sprays (2K atlas + volumetric dome normals & AO)
+  // anchored directly along the outer halves of all upper boughs, the trunk apex, and the far end of the river bough
+  // and its fork (cleanly clear of the Titanoboa coil zone).
   {
-    const toW = (x: number, y: number, z: number) => new Vector3(x, y, z).add(cypressPos);
-    const limbs: Vector3[][] = [
-      [toW(-0.1, 4.6, 0.1), toW(-2.4, 6.2, 1.5), toW(-4.8, 8.1, 2.9)],
-      [toW(0, 6.4, -0.05), toW(2.6, 8.2, -1.8), toW(5.4, 10.1, -3.4)],
-      [toW(-0.3, 8.2, 0.1), toW(-3.1, 10.4, -1.6), toW(-5.8, 12.2, -3.2)],
-      [toW(-0.2, 7.2, 0.1), toW(1.6, 9.4, 2.8), toW(3.2, 11.4, 5.2)],
-      [toW(-0.38, 9.2, 0.1), toW(-0.5, 11.6, 0.0), toW(-0.55, 13.8, -0.08)],
-      [toW(7.8, 4.45, 0.25), toW(9.4, 5.55, -0.45)],
-      [toW(9.35, 4.45, 1.45), toW(10.95, 5.65, 1.75)],
-    ];
-    const pts: { p: Vector3; s: number }[] = [];
-    limbs.forEach((L, li) => {
-      const n = L.length === 2 ? 3 : 5;
-      for (let k = 0; k < n; k++) {
-        const t = (L.length === 2 ? 0.3 : 0.45) + (k / (n - 1)) * (L.length === 2 ? 0.7 : 0.55);
-        // quadratic bezier-ish along the control points
-        const a = L[0], b = L[1], c = L[L.length - 1];
-        const q = L.length === 2 ? a.clone().lerp(b, t) : a.clone().multiplyScalar((1 - t) ** 2).addScaledVector(b, 2 * (1 - t) * t).addScaledVector(c, t * t);
-        pts.push({ p: q.add(new Vector3(0, li >= 5 ? 0.9 : 0.35, 0)), s: li === 4 ? 1.35 : 1.0 });
-      }
-    });
-    const cardGeo = new PlaneGeometry(2.2, 2.2, 1, 1);
-    cardGeo.rotateX(-Math.PI / 2);
-    tagCard(cardGeo, 0);
-    const crownMat = floraMaterial([0.085, 0.140, 0.052], 'conifer');
-    const mats: Matrix4[] = [];
-    const qq = new Quaternion(), e = new Euler(), cp = new Vector3(), cs = new Vector3();
-    pts.forEach((c, ci) => {
-      for (let k = 0; k < 64; k++) {
-        const h = (m: number) => hash2(ci * 17 + k, m);
-        const r = 0.35 + h(1.1) * 1.1 * c.s;
-        const a = h(2.3) * Math.PI * 2;
-        cp.set(c.p.x + Math.cos(a) * r, c.p.y + (h(3.7) - 0.6) * 0.9, c.p.z + Math.sin(a) * r);
-        // sprays droop outward from the limb (bald-cypress habit)
-        e.set((h(4.1) - 0.5) * 0.7 + Math.sin(a) * 0.35, h(5.3) * Math.PI * 2, (h(6.7) - 0.5) * 0.7 - Math.cos(a) * 0.35);
-        qq.setFromEuler(e);
-        // bald-cypress spray scale: 0.5-0.85 m cards (were 1.3-2.9 m: each read as a giant starfish leaf)
-        const sz = (0.23 + h(7.9) * 0.16) * c.s;
-        cs.set(sz, sz, sz);
-        mats.push(new Matrix4().compose(cp, qq, cs));
-      }
-    });
-    const crown = new InstancedMesh(cardGeo, crownMat, mats.length);
-    mats.forEach((m, i) => crown.setMatrixAt(i, m));
+    const crownGeo = buildHeroCypressCrownGeo(cypressPos);
+    const crownMat = floraMaterial([0.96, 1.0, 0.90], 'conifer');
+    const crown = new Mesh(crownGeo, crownMat);
     crown.receiveShadow = true;
     crown.name = 'CypressCrown';
     root.add(crown);
@@ -1056,160 +946,232 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   mossMats.forEach((m, i) => mossMesh.setMatrixAt(i, m));
   root.add(mossMesh);
 
-  // 8. Misty Paleocene Cloud-Forest Conifers (closing distant river bend into lush atmospheric forest!)
-  const bgTrunkGeo = makeBgTrunkGeo();
-  const bgCanopyGeo = makeConiferCanopyGeo();
-  const bgCanopyMat = floraMaterial([0.072, 0.120, 0.058], 'conifer');
-  const bgTrunkMats: Matrix4[] = [];
-  const bgCanopyMats: Matrix4[] = [];
-  for (let i = 0; i < 96; i++) {
+  // 8. Paleocene Cloud-Forest Canopy: 3 branching 3D tree archetypes (Metasequoia spire, spreading broadleaf canopy,
+  // wind-pruned rim sub-canopy cypress) with 2K botanical bough atlases, natural spacing, rim step-down & per-tree tints!
+  const archetypes = buildTreeArchetypes(); // [0: CypressSpire, 1: BroadleafCanopy, 2: SubCanopyCypress]
+  const coniferCanopyMat = floraMaterial([0.96, 1.0, 0.90], 'conifer');
+  const broadleafCanopyMat = floraMaterial([0.94, 0.99, 0.88], 'canopy_broadleaf');
+
+  interface PlacedTree {
+    arch: 0 | 1 | 2;
+    mat: Matrix4;
+    tint: [number, number, number];
+    x: number;
+    y: number;
+    z: number;
+    sx: number;
+    sy: number;
+    castWood: boolean;
+  }
+  const placedTrees: PlacedTree[] = [];
+  // Spatial hash for clean old-growth trunk spacing (prevents 3 trees colliding into muddy globs while keeping crisp crowns!)
+  const treeGrid = new Map<string, { x: number; z: number; sep: number }[]>();
+  const CELL_T = 4.0;
+  const canPlaceTree = (x: number, z: number, minSep: number) => {
+    const gx = Math.floor(x / CELL_T), gz = Math.floor(z / CELL_T);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const list = treeGrid.get(`${gx + dx},${gz + dz}`);
+      if (!list) continue;
+      for (const o of list) {
+        const need = Math.max(minSep, o.sep);
+        if (Math.hypot(x - o.x, z - o.z) < need) return false;
+      }
+    }
+    return true;
+  };
+  // Documentary Paleocene foliage tint bank (strictly muted deep olive / viridian / moss — zero neon!)
+  const CONIFER_TINTS: [number, number, number][] = [
+    [0.84, 0.94, 0.80], // deep cool cypress-viridian
+    [0.95, 1.00, 0.86], // classic Metasequoia olive
+    [1.06, 1.04, 0.84], // warm sunlit mossy olive
+    [0.78, 0.88, 0.82], // shaded misty spruce-olive
+    [1.02, 0.95, 0.74], // aged bronzed-olive crown
+  ];
+  const BROADLEAF_TINTS: [number, number, number][] = [
+    [0.82, 0.92, 0.78], // deep shaded rainforest laurel
+    [0.96, 1.02, 0.84], // rich Paleocene olive canopy
+    [1.08, 1.06, 0.82], // sunlit emergent warm olive
+    [0.88, 0.96, 0.86], // cool humid sage-viridian
+    [1.04, 0.94, 0.76], // russet-olive mature crown
+  ];
+
+  const addTree = (
+    x: number,
+    z: number,
+    seedA: number,
+    scaleLo: number,
+    scaleHi: number,
+    castWood: boolean,
+    addOccluder: boolean,
+    preferSub = false,
+  ) => {
+    const sdf = worldSdf(x, z);
+    const edgeLim = preferSub ? -2.4 : -3.4;
+    if (sdf > edgeLim) return;
+    const rimDist = -sdf; // metres inside cliff lip
+    // Naturally step down near cliff edges & pick species from a smooth stand clump field
+    const stand = 0.5 + 0.5 * Math.sin(x * 0.085 + Math.cos(z * 0.072) * 1.9) * Math.cos(z * 0.091 - x * 0.055);
+    const pick = hash2(seedA, 913.7);
+    const nearRim = rimDist < 7.4;
+    let arch: 0 | 1 | 2;
+    if (preferSub || (nearRim && pick < 0.56)) {
+      arch = 2; // wind-pruned rim / sub-canopy cypress
+    } else if (pick < 0.14) {
+      arch = 2; // mid-story sub-canopy cypress filling vertical depth
+    } else if (hash2(seedA, 917.3) < 0.44 + stand * 0.22) {
+      arch = 0; // Metasequoia / bald-cypress spire
+    } else {
+      arch = 1; // spreading Paleocene broadleaf canopy tree
+    }
+
+    const minSep = arch === 2 ? 1.85 : (arch === 1 ? 2.75 : 2.40);
+    if (!canPlaceTree(x, z, minSep)) return;
+
+    const y = gorgeHeightAt(x, z);
+    const rimScale = nearRim ? (0.74 + Math.min(1, (rimDist - 3.5) / 4.2) * 0.26) : 1.0;
+    const sRaw = (scaleLo + hash2(seedA, 921.1) * (scaleHi - scaleLo)) * rimScale;
+    const sx = arch === 1 ? sRaw * 0.96 : sRaw;
+    const sy = sRaw * (0.90 + hash2(seedA, 927.9) * 0.22);
+
+    const aSpec = archetypes[arch];
+    const rotY = hash2(seedA, 933.1) * Math.PI * 2;
+    const leanX = (hash2(seedA, 937.3) - 0.5) * 0.07;
+    const leanZ = (hash2(seedA, 941.9) - 0.5) * 0.07;
+    q.setFromEuler(new Euler(leanX, rotY, leanZ));
+    p.set(x, y - 0.15, z);
+    sc.set(sx, sy, sx);
+    const m = new Matrix4().compose(p, q, sc);
+
+    const bank = aSpec.kind === 'broadleaf' ? BROADLEAF_TINTS : CONIFER_TINTS;
+    const baseT = bank[Math.floor(hash2(seedA, 947.3) * bank.length) % bank.length];
+    const jitter = 0.91 + hash2(seedA, 953.1) * 0.18;
+    const tint: [number, number, number] = [baseT[0] * jitter, baseT[1] * jitter, baseT[2] * jitter];
+
+    placedTrees.push({ arch, mat: m, tint, x, y, z, sx, sy, castWood });
+    const key = `${Math.floor(x / CELL_T)},${Math.floor(z / CELL_T)}`;
+    (treeGrid.get(key) ?? treeGrid.set(key, []).get(key)!).push({ x, z, sep: minSep });
+    if (addOccluder) {
+      occluders.push({ x, z, r: aSpec.trunkR * sx, y0: y - 0.6, y1: y + aSpec.topY * sy });
+    }
+  };
+
+  // 8a. River corridor framing trees (clean sightlines along the river, hero cypress & E1 clearing)
+  for (let i = 0; i < 110; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const z = -39 + hash2(i, 23.1) * 58;
     const cx = riverCenterX(z);
     const farClose = z < -21 ? (hash2(i, 27.3) * 0.85) : 1.0;
-    const bankOff = (RIVER_HALF_WIDTH * 1.78 + hash2(i, 29.7) * 22) * farClose;
+    const bankOff = (RIVER_HALF_WIDTH * 1.82 + hash2(i, 29.7) * 22) * farClose;
     const x = cx + side * bankOff;
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 8.4) continue;
-    if (z > -20 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 1.48) continue;
-    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.3) continue;
+    if (z > -20 && Math.abs(x - cx) < RIVER_HALF_WIDTH * 1.54) continue;
+    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.38) continue;
     if (z > 2 && x < -4 && x > -14) continue;
-    if (distToTrail(x, z) < 1.2) continue;
+    if (distToTrail(x, z) < 1.3) continue;
     if (inFallsClearing(x, z)) continue;
-    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
-    const y = gorgeHeightAt(x, z);
-    if (worldSdf(x, z) > -4.2) continue;
-    occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
-    const s = 0.72 + hash2(i, 31.3) * 1.05;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 37.9) * Math.PI * 2);
-    sc.set(s, s * (0.9 + hash2(i, 41.1) * 0.45), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.25) continue;
+    addTree(x, z, i + 100, 0.82, 1.24, true, true);
   }
-  const nRiverTrees = bgTrunkMats.length;
-  // 8b. Walk mode: the forest closes all around the walkable set (the presets only ever looked along the river, so the
-  // ridges were bare hill against grey sky). Trees stand on the gorge walls and beyond the walk bounds, clear of the
-  // river corridor, the cypress, the E1 clearing / hunt bank and the Phenacodus trail.
-  for (let i = 0; i < 260; i++) {
+  // 8b. Walk-mode interior forest closing all around the walkable gorge walls
+  for (let i = 0; i < 320; i++) {
     const x = -41 + hash2(i, 51.3) * 82, z = -41 + hash2(i, 53.9) * 82;
-    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.0) continue;
+    if (riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.05) continue;
     if (Math.hypot(x - cypressPos.x, z - cypressPos.z) < 9.5) continue;
     if (x > -15 && x < -2.5 && z > -1 && z < 13) continue;
     if (distToTrail(x, z) < 1.8) continue;
-    if (z > -20 && z < 19 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue; // sparser near the banks
+    if (z > -20 && z < 19 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 2.6 && hash2(i, 55.1) < 0.5) continue;
     if (inFallsClearing(x, z)) continue;
-    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
-    const y = gorgeHeightAt(x, z);
-    if (worldSdf(x, z) > -4.2) continue;
-    occluders.push({ x, z, r: 0.45, y0: y - 0.8, y1: y + 14 });
-    const s = 0.8 + hash2(i, 57.7) * 1.1;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 59.3) * Math.PI * 2);
-    sc.set(s, s * (0.9 + hash2(i, 61.9) * 0.45), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.25) continue;
+    addTree(x, z, i + 1000, 0.84, 1.28, false, true);
   }
-  // 8c. Far tree line closing the horizon in every direction (taller trees kept strictly inside the island cliff rim)
-  for (let i = 0; i < 170; i++) {
-    const a = (i / 170) * Math.PI * 2 + (hash2(i, 71.1) - 0.5) * 0.05;
-    const r = 32.5 + hash2(i, 73.7) * 6.5;
+  // 8c. Far perimeter tree line closing the upper-gorge horizon cleanly inside the basalt cliff rim
+  for (let i = 0; i < 190; i++) {
+    const a = (i / 190) * Math.PI * 2 + (hash2(i, 71.1) - 0.5) * 0.05;
+    const r = 32.0 + hash2(i, 73.7) * 6.8;
     const x = Math.sin(a) * r, z = Math.cos(a) * r;
-    if (Math.abs(x) > 41.5 || Math.abs(z) > 41.5) continue;
-    if (worldSdf(x, z) > -4.2) continue;
-    if (Math.abs(z) < 34 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.25) continue;   // the river runs on round the bends; across the closures beyond, trees
+    if (Math.abs(x) > 41.0 || Math.abs(z) > 41.0) continue;
+    if (Math.abs(z) < 34 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.35) continue;
     if (inFallsClearing(x, z)) continue;
-    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
-    const y = gorgeHeightAt(x, z);
-    const s = 1.08 + hash2(i, 75.3) * 0.62;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 77.9) * Math.PI * 2);
-    sc.set(s, s * (0.90 + hash2(i, 79.1) * 0.28), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.25) continue;
+    addTree(x, z, i + 2000, 0.82, 1.18, false, false);
   }
-  // 8d. Forest on the closures across the channel past both bends (the far views down the river end here)
-  for (let i = 0; i < 120; i++) {
+  // 8d. North/south bend closures & upstream gorge headwall (lush continuous forest crest across far north hill!)
+  for (let i = 0; i < 190; i++) {
     const up = i % 3 !== 2;
-    const z = up ? -34.2 - hash2(i, 81.3) * 5.2 : 34.5 + hash2(i, 81.3) * 6.5;
-    const x = up ? -36 + hash2(i, 83.9) * 72 : -40 + hash2(i, 83.9) * 80;
-    if (worldSdf(x, z) > -3.8) continue;
+    const z = up ? -32.0 - hash2(i, 81.3) * 7.5 : 34.5 + hash2(i, 81.3) * 6.5;
+    const x = up ? -36 + hash2(i, 83.9) * 72 : -39 + hash2(i, 83.9) * 78;
     if (inFallsClearing(x, z)) continue;
-    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.2) continue;   // no trunks standing in the lower river
-    const y = gorgeHeightAt(x, z);
-    if (up && y < 0.15) continue;
-    const s = 1.05 + hash2(i, 85.1) * 0.72;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 87.7) * Math.PI * 2);
-    sc.set(s, s * (0.92 + hash2(i, 89.3) * 0.30), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+    if (z > 17 && gorgeHeightAt(x, z) < fallsLevel(x, z) + 0.25) continue;
+    if (up && gorgeHeightAt(x, z) < 0.15) continue;
+    addTree(x, z, i + 3000, 0.84, 1.22, false, false);
   }
-  // Close the far upstream gorge headwall (z -39..-35.4) with misty conifers so aerial / north views stay lush
-  for (let i = 0; i < 28; i++) {
-    const x = -5 + hash2(i, 181.3) * 26;
-    const z = -35.4 - hash2(i, 183.7) * 3.2;
-    if (worldSdf(x, z) > -2.2) continue;
-    const y = gorgeHeightAt(x, z);
-    if (y < 0.05) continue;
-    const s = 1.05 + hash2(i, 185.1) * 0.55;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 187.9) * Math.PI * 2);
-    sc.set(s, s * (0.95 + hash2(i, 189.3) * 0.28), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+  for (let i = 0; i < 96; i++) {
+    const x = -22 + hash2(i, 181.3) * 52;
+    const z = -31.5 - hash2(i, 183.7) * 8.2;
+    if (gorgeHeightAt(x, z) < 0.05) continue;
+    addTree(x, z, i + 3500, 0.84, 1.18, false, false, z < -37.0);
   }
-  // 8e'. Forest on the terrain beyond the square (west, fillets, lower valley walls and western canyon closure)
-  for (let i = 0; i < 1050; i++) {
-    const x = i < 480 ? -76 + hash2(i, 91.3) * 116 : -164 + hash2(i, 91.3) * 92;
-    const z = i < 480 ? -8 + hash2(i, 93.9) * 104 : 18 + hash2(i, 93.9) * 84;
+  // 8e'. Forest across the western plateau, fillets, lower valley walls & western closure
+  // Rich, continuous cloud-forest cover on both plateaus flanking the gorge & valley while keeping the winding
+  // river, waterfall, point bar & braided fern island cleanly open and framed in 4K!
+  for (let i = 0; i < 2400; i++) {
+    const x = i < 1100 ? -78 + hash2(i, 91.3) * 118 : -164 + hash2(i, 91.3) * 94;
+    const z = i < 1100 ? -8 + hash2(i, 93.9) * 106 : 16 + hash2(i, 93.9) * 86;
     if (x > -41.5 && z < 41.5) continue;
-    if (worldSdf(x, z) > -3.8) continue;
-    // Keep the river and walkable valley floor open; allow misty forest to close over the far-west rise (x < -128)
-    if (x > -128 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.6) continue;
+    if (x > -128 && riverPerpDist(x, z) < RIVER_HALF_WIDTH * 1.72) continue;
     const y = gorgeHeightAt(x, z);
-    if (y < fallsLevel(x, z) + 0.65) continue;
-    if (x > -124 && x < -28 && z > 34 && (pointBar(x, z).w > 0 || riverPerpDist(x, z) < corridorHalfWidth(fallsLocal(x, z).a) + 3.0)) continue;
-    // Avoid perching giant trunks on sheer valley cliff walls where roots poke out sideways
+    if (y < fallsLevel(x, z) + 0.70) continue;
+    if (x > -124 && x < -28 && z > 34 && (pointBar(x, z).w > 0 || riverPerpDist(x, z) < corridorHalfWidth(fallsLocal(x, z).a) + 3.2)) continue;
     const e = 0.7;
     const gx = gorgeHeightAt(x + e, z) - gorgeHeightAt(x - e, z), gz = gorgeHeightAt(x, z + e) - gorgeHeightAt(x, z - e);
-    if (Math.hypot(gx, gz) / (2 * e) > 0.85) continue;
-    const s = 0.96 + hash2(i, 95.1) * 0.78;
-    p.set(x, y - 0.8, z);
-    q.setFromAxisAngle(new Vector3(0, 1, 0), hash2(i, 97.7) * Math.PI * 2);
-    sc.set(s, s * (0.92 + hash2(i, 99.3) * 0.32), s);
-    const m = new Matrix4().compose(p, q, sc);
-    bgTrunkMats.push(m);
-    bgCanopyMats.push(m);
+    if (Math.hypot(gx, gz) / (2 * e) > 0.88) continue;
+    addTree(x, z, i + 4000, 0.82, 1.24, false, false);
   }
-  const bgTrunks = new InstancedMesh(bgTrunkGeo, barkMat, nRiverTrees);
-  const bgCanopies = new InstancedMesh(bgCanopyGeo, bgCanopyMat, bgCanopyMats.length);
-  bgTrunkMats.forEach((m, i) => { if (i < nRiverTrees) bgTrunks.setMatrixAt(i, m); bgCanopies.setMatrixAt(i, m); });
-  bgTrunks.castShadow = true; bgTrunks.receiveShadow = true;
-  // the walk-mode forest ring receives but does not cast: ~340 straight trunk shadows at this low sun laid the floor in
-  // shade cut by hard-edged lit slots (pale 'dashes'); under a real canopy the light is broken by the crowns (gobo)
-  const ringTrunks = new InstancedMesh(bgTrunkGeo, barkMat, bgTrunkMats.length - nRiverTrees);
-  for (let i = nRiverTrees; i < bgTrunkMats.length; i++) ringTrunks.setMatrixAt(i - nRiverTrees, bgTrunkMats[i]);
-  ringTrunks.receiveShadow = true;
-  root.add(ringTrunks);
-  root.add(bgTrunks, bgCanopies);
+
+  // Emit instanced wood (shadow-casting river trees + non-casting outer ring) and tinted foliage per archetype
+  const tmpCol = new Color();
+  archetypes.forEach((arch, ai) => {
+    const all = placedTrees.filter((t) => t.arch === ai);
+    if (!all.length) return;
+    const castW = all.filter((t) => t.castWood);
+    const ringW = all.filter((t) => !t.castWood);
+    if (castW.length) {
+      const im = new InstancedMesh(arch.wood, barkMat, castW.length);
+      castW.forEach((t, i) => im.setMatrixAt(i, t.mat));
+      im.castShadow = true; im.receiveShadow = true;
+      im.name = `${arch.name}WoodNear`;
+      root.add(im);
+    }
+    if (ringW.length) {
+      const im = new InstancedMesh(arch.wood, barkMat, ringW.length);
+      ringW.forEach((t, i) => im.setMatrixAt(i, t.mat));
+      im.receiveShadow = true;
+      im.name = `${arch.name}WoodRing`;
+      root.add(im);
+    }
+    const cMat = arch.kind === 'broadleaf' ? broadleafCanopyMat : coniferCanopyMat;
+    const cIm = new InstancedMesh(arch.canopy, cMat, all.length);
+    all.forEach((t, i) => {
+      cIm.setMatrixAt(i, t.mat);
+      cIm.setColorAt(i, tmpCol.setRGB(t.tint[0], t.tint[1], t.tint[2]));
+    });
+    cIm.receiveShadow = true;
+    cIm.name = `${arch.name}Canopy`;
+    root.add(cIm);
+  });
 
   let floraDensity = (_x: number, _z: number) => 0;
   // 8e. Forest-floor understory: ground ferns, aroids, understory palms, deadfall (understory.ts)
   const canopyTrees: { x: number; z: number; r: number; topY: number }[] = [
-    { x: cypressPos.x, z: cypressPos.z, r: 8.5, topY: cypressPos.y + 16.5 },
+    { x: cypressPos.x, z: cypressPos.z, r: 7.5, topY: cypressPos.y + 15.2 },
   ];
   {
     const trunks: { x: number; z: number; r: number }[] = [];
     const tv = new Vector3(), ts = new Vector3(), tq = new Quaternion();
-    for (const m of bgTrunkMats) {
-      m.decompose(tv, tq, ts);
-      trunks.push({ x: tv.x, z: tv.z, r: 0.95 * ts.x });
-      canopyTrees.push({ x: tv.x, z: tv.z, r: 3.8 * ts.x, topY: tv.y + 17.4 * ts.y });
+    for (const tr of placedTrees) {
+      const aSpec = archetypes[tr.arch];
+      trunks.push({ x: tr.x, z: tr.z, r: aSpec.trunkR * tr.sx * 1.35 });
+      canopyTrees.push({ x: tr.x, z: tr.z, r: aSpec.crownR * tr.sx, topY: tr.y + aSpec.topY * tr.sy });
     }
     for (const m of tfTrunkMats) {
       m.decompose(tv, tq, ts);
@@ -1238,6 +1200,7 @@ export async function buildGorgeArena(): Promise<GorgeArena> {
   const plinth = makeDioramaPlinth(gorgeHeightAt);
   root.add(plinth);
   const canopyGrid = new CanopyGrid(canopyTrees, gorgeHeightAt);
+  WORLD.tCanopyShade.value = canopyGrid.shadeTex;
   const islandMist = makeIslandMist();
 
   // 9. Unified BVH collider
