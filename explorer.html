@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-mode="explorer">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Gorge Explorer · Serpent Lab</title>
+  <link rel="stylesheet" href="/src/explorer.css">
+</head>
+<body>
+  <canvas id="c" aria-label="Third-person gorge exploration"></canvas>
+  <div id="lab-ui"></div>
+  <header>
+    <button type="button" popovertarget="explorer-optics" disabled>Optics</button>
+    <a href="./index.html">Animation lab ↗</a>
+  </header>
+  <section id="explorer-optics" popover aria-label="Optics"></section>
+  <button type="button" id="explorer-dive" aria-pressed="false" hidden>Dive</button>
+  <p id="explorer-status" role="status">Loading the gorge…</p>
+  <script type="module" src="/src/explorer-entry.ts"></script>
+</body>
+</html>

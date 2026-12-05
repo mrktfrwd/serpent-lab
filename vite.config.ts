@@ -9,7 +9,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
     assetsInlineLimit: 0,
     rollupOptions: {
-      input: { main: 'index.html' },
+      input: { main: 'index.html', explorer: 'explorer.html' },
       output: {
         manualChunks: (id) => (/node_modules\/(three|three-mesh-bvh)\//.test(id) ? 'three' : undefined),
       },

@@ -34,11 +34,12 @@ import { Walker } from './walk';
 import { Soundscape } from './audio';
 import { OrbWebs, type WebSpec } from './world/orb_web';
 import { installShadowCascade } from './core/cascade';
-import { Menu, type LabTab, type Quality } from './ui/menu';
+import { Menu, type LabItem, type LabTab, type Quality } from './ui/menu';
 installShadowCascade();   // near + far sun shadow cascades (before any material compiles)
 
 const ENV_SKY_MEAN = 0.22;
 const Q = new URLSearchParams(location.search);
+const EXPLORER = document.documentElement.dataset.mode === 'explorer';
 const TEST = Q.has('test');
 const CLEAN = Q.has('clean');
 
@@ -214,6 +215,7 @@ const sound = new Soundscape({
 });
 const _sv = new Vector3(), _sf = new Vector3(), _sn = new Vector3(), _sc = new Vector3();
 const walker = new Walker({
+  travelScale: EXPLORER ? 1.85 : 1,
   step: (x, y, z, surf, k) => {
     sound.step(_sv.set(x, y, z), surf, k);
     // wet boot prints pressed into the mud banks (not in the water, not on the leaf litter)
@@ -229,13 +231,25 @@ const walker = new Walker({
   bodies: creatureCaps,
   flora: gorge.floraDensity,
   stamp: (x, z, r, s, depth, footfall) => {
-    if (!waterOn) return;
+    if (!waterOn || (EXPLORER && walker.swimming && footfall)) return;
     wake.stamp(x, z, r, s);
     // a footfall in the shallows throws a little water (more the shallower: the foot lifts clear of the surface)
     if (footfall) serpent.splashes.burst(x, river.heightAt(x, z, simTime, riverFlow) + 0.02, z, depth < 0.45 ? 7 : 3, 0.9 + (0.45 - Math.min(0.45, depth)) * 1.6, false);
   },
 });
 let walkFocusN = 0;
+const attentionTargets: Vector3[] = [];
+const mammalPosition = new Vector3();
+function visibleWildlife() {
+  attentionTargets.length = 0;
+  attentionTargets.push(serpent.pos[0]);
+  if (riverBird.group.visible) attentionTargets.push(riverBird.group.position);
+  if (phen.group.visible) attentionTargets.push(mammalPosition.set(phen.root.x, phen.rootY, phen.root.z));
+  if (prey.root.visible && prey.body) attentionTargets.push(prey.body.neck);
+  return attentionTargets;
+}
+const explorer = EXPLORER ? await (await import('./explorer')).loadExplorer(walker, visibleWildlife) : null;
+if (explorer) world.add(explorer.model);
 const _wDir = new Vector3();
 
 const clayMat = new MeshStandardMaterial({ color: new Color(0.46, 0.48, 0.46), roughness: 0.72, metalness: 0.0 });
@@ -324,7 +338,7 @@ let menu: Menu | undefined;
 let simSpeed = 1.0;
 let sunAzDeg = 0;
 let sunBreak = 0.92;
-let mistDens = 0.021;
+let mistDens = 0;
 let riverFlow = 1.0;
 let dofStrength = 0.48;
 let simTime = 0;
@@ -445,6 +459,9 @@ function applyShade(mode: ShadeMode) {
 }
 
 // ------------------------------------------------------------------ simulation & render
+function handRipple(x: number, z: number, strength: number) {
+  if (waterOn) wake.stamp(x, z, 0.20, strength);
+}
 const riverHeight = (x: number, z: number) => river.heightAt(x, z, simTime, riverFlow);
 
 function stepSim(dt: number, recordSnap = true) {
@@ -653,7 +670,9 @@ function drawFrame(dt: number) {
   const padInMenu = menu ? menu.pollGamepad(dt) : false;
   if (walker.active) {
     if ((padInMenu || !walker.pollGamepad(dt)) && touch.stick < 0) { walker.analog.f = walker.analog.s = walker.analog.lookX = walker.analog.lookY = 0; }
-    walker.update(dt);
+    // Keep traversal in real time across expensive frames, using bounded collision steps.
+    const movementSteps = Math.max(1, Math.ceil(dt / 0.05));
+    for (let i = 0; i < movementSteps; i++) walker.update(dt / movementSteps);
     walker.dir(_wDir);
     camera.position.copy(walker.eye);
     camFocus.copy(walker.eye).addScaledVector(_c3.set(_wDir.x, 0, _wDir.z).normalize(), 10);   // shadow frustum centred ahead
@@ -663,8 +682,9 @@ function drawFrame(dt: number) {
     camera.fov = wv.fov;                                             // + run FOV kick
     camera.updateProjectionMatrix();
     // lens autofocus on what you look at (measured every 3rd frame, eased like a lens hunting)
-    if ((walkFocusN++ % 3) === 0) walkFocusTarget = walker.measureFocus();
-    walker.focus += (walkFocusTarget - walker.focus) * Math.min(1, dt * 7);
+    if (explorer) explorer.update(dt, camera, gorge, riverHeight, handRipple);
+    else if ((walkFocusN++ % 3) === 0) walkFocusTarget = walker.measureFocus();
+    if (!explorer) walker.focus += (walkFocusTarget - walker.focus) * Math.min(1, dt * 7);
   } else {
     resolveOrbitCamera();
   }
@@ -702,9 +722,10 @@ function drawFrame(dt: number) {
   // walk-only canopy shafts: kept, but at 0.55 -- at full strength the veil (+4..10 levels) and its grain were most of
   // the remaining walk-vs-orbit quality gap once the shadow cascades matched (tools/walk_parity.mjs)
   R.post.uRays.value = qOverride.rays ?? (walker.active ? 0.55 : 0);
-  canopyFall.uOn.value = walker.active && !walker.underwater ? 1 : 0;
+  const submerged = walker.active && (explorer?.underwater ?? walker.underwater);
+  canopyFall.uOn.value = walker.active && !submerged ? 1 : 0;
   canopyFall.uCam.value.copy(camera.position);
-  R.post.uLensWet.value = walker.active && !walker.underwater ? Math.max(0, 1 - walker.sinceSurface / 2.4) ** 1.5 : 0;
+  R.post.uLensWet.value = walker.active && !submerged ? Math.max(0, 1 - (explorer?.sinceSurface ?? walker.sinceSurface) / 2.4) ** 1.5 : 0;
 
   // Physical wildlife-lens autofocus & skip planar reflection on close-up macro shots (zero river visible -> <5 ms!)
   const focusD = walker.active ? walker.focus : camera.position.distanceTo(camFocus);
@@ -725,7 +746,7 @@ function drawFrame(dt: number) {
     const crocOn = prey.root.visible;
     if (crocOn) _sc.copy(prey.capsules[3].a);
     sound.update(dt, camera.position, _sf, {
-      underwater: walker.active && walker.underwater,
+      underwater: submerged,
       wadeSpeed: walker.active && walker.depth > 0.08 ? Math.hypot(walker.vel.x, walker.vel.z) : 0,
       crocStruggle: crocOn ? prey.struggleIntensity : 0, croc: crocOn ? _sc : null,
       snakeNear: best < 64 ? _sn : null, snakeSpeed: paused ? 0 : serpent.metrics.fwdSpeed + (serpent.metrics.huntStage === 'wrap' ? 1.2 : 0),
@@ -757,8 +778,9 @@ function touchDown(e: PointerEvent) {
 canvas.addEventListener('pointerdown', (e) => {
   if (walker.active && e.pointerType === 'touch') { touchDown(e); return; }
   if (walker.active) {
-    if (!TEST && e.button === 0 && document.pointerLockElement !== canvas) { try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* lock cooldown after Esc */ }); } catch { /* unsupported */ } }
+    if (!TEST && !explorer && e.button === 0 && document.pointerLockElement !== canvas) { try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* lock cooldown after Esc */ }); } catch { /* unsupported */ } }
     dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
+    if (explorer) canvas.setPointerCapture(e.pointerId);
     return;
   }
   if (e.shiftKey && e.button === 0) {
@@ -774,15 +796,21 @@ canvas.addEventListener('pointerdown', (e) => {
   dragBtn = e.button; lastX = e.clientX; lastY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener('pointerup', (e) => {
-  if (e.pointerId === touch.stick) { touch.stick = -1; walker.analog.f = walker.analog.s = 0; walker.analog.run = false; }
+function endPointer(e: PointerEvent) {
+  if (e.pointerId === touch.stick) {
+    touch.stick = -1;
+    walker.analog.f = walker.analog.s = 0;
+    walker.analog.run = false;
+  }
   if (e.pointerId === touch.look) {
-    // a quick tap on the look side (no drag) jumps
-    if (walker.active && performance.now() - touch.t0 < 220 && touch.travel < 12) walker.jump();
+    if (e.type === 'pointerup' && walker.active && performance.now() - touch.t0 < 220 && touch.travel < 12) walker.jump();
     touch.look = -1;
   }
-  dragBtn = -1; canvas.releasePointerCapture(e.pointerId);
-});
+  dragBtn = -1;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('lostpointercapture', endPointer);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('mousemove', (e) => {
   if (walker.active && document.pointerLockElement === canvas) walker.look(e.movementX, e.movementY);
@@ -831,6 +859,12 @@ window.addEventListener('blur', () => walker.clearKeys());
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
   if (menu?.open) return;   // the pause menu owns the keyboard
+  if (explorer) {
+    if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
+    if (WALK_KEYS.has(e.code)) { e.preventDefault(); walker.key(e.code, true); }
+    if (e.code === 'KeyM') sound.setMuted(!sound.muted);
+    return;
+  }
   if (e.code === 'KeyV') { setWalk(!walker.active); return; }
   if (e.code === 'KeyM') { sound.setMuted(!sound.muted); return; }
   if (walker.active && WALK_KEYS.has(e.code)) { e.preventDefault(); walker.key(e.code, true); return; }
@@ -856,7 +890,7 @@ window.addEventListener('keydown', (e) => {
 const PRESET_LIST = Object.entries(CAM_PRESETS) as [CamPresetId, CamPreset][];
 // pass 3 item 8: the studio rail, telemetry box and timeline bar are gone; their controls live in the pause menu's
 // Lab tools (Shading / Optics / Sim / Telemetry). Only the walk crosshair + key hint stay on screen.
-ui.innerHTML = `
+ui.innerHTML = EXPLORER ? '' : `
   <div class="walk-hud">
     <div class="walk-dot"></div>
     <div class="walk-hint" id="walk-hint"><b>Click</b> to look · <b>WASD</b> move · <b>Shift</b> run · <b>Space</b> jump · <b>C</b> crouch · <b>Q</b> duck / dive · <b>Scroll</b> lens · <b>M</b> sound · <b>Esc</b> menu · <b>V</b> exit</div>
@@ -899,6 +933,16 @@ function savePng() {
   menu?.toast(`Saved ${a.download}`);
   return a.download;
 }
+function opticsControls(): Extract<LabItem, { kind: 'range' }>[] {
+  return [
+    { kind: 'range', id: 'dof', lbl: 'Lens bokeh DoF', min: 0, max: 1, step: 0.02, get: () => dofStrength, set: (v) => { dofStrength = v; }, fmt: (v) => v.toFixed(2) },
+    { kind: 'range', id: 'az', lbl: 'Sun-break azimuth', min: -180, max: 180, step: 5, get: () => sunAzDeg, set: (v) => applySunAzimuth(v), fmt: (v) => `${Math.round(v)}°` },
+    { kind: 'range', id: 'brk', lbl: 'Sun-break shafts', min: 0, max: 1.2, step: 0.02, get: () => sunBreak, set: (v) => { sunBreak = v; }, fmt: (v) => v.toFixed(2) },
+    { kind: 'range', id: 'mist', lbl: 'Gorge mist density', min: 0, max: 0.06, step: 0.002, get: () => mistDens, set: (v) => { mistDens = v; }, fmt: (v) => v.toFixed(3) },
+    { kind: 'range', id: 'flow', lbl: 'River flow speed', min: 0, max: 2.5, step: 0.1, get: () => riverFlow, set: (v) => { riverFlow = v; }, fmt: (v) => `${v.toFixed(1)}×` },
+  ];
+}
+
 /** Every control of the old rail / telemetry / timeline that is not already in another pane (see PROGRESS item 8). */
 function labTabs(): LabTab[] {
   const m = () => serpent.metrics;
@@ -913,13 +957,7 @@ function labTabs(): LabTab[] {
       { kind: 'toggle', id: 'water', lbl: 'River water (W)', get: () => waterOn, set: (v) => { waterOn = v; } },
       { kind: 'toggle', id: 'gizmo', lbl: 'Gizmos: lure, spine, contact (G)', get: () => showGizmos, set: (v) => { if (v !== showGizmos) toggleGizmos(); } },
     ] },
-    { id: 'optics', lbl: 'Optics', hint: 'Lens, sun, atmosphere and river flow.', items: [
-      { kind: 'range', id: 'dof', lbl: 'Lens bokeh DoF', min: 0, max: 1, step: 0.02, get: () => dofStrength, set: (v) => { dofStrength = v; }, fmt: (v) => v.toFixed(2) },
-      { kind: 'range', id: 'az', lbl: 'Sun-break azimuth', min: -180, max: 180, step: 5, get: () => sunAzDeg, set: (v) => applySunAzimuth(v), fmt: (v) => `${Math.round(v)}°` },
-      { kind: 'range', id: 'brk', lbl: 'Sun-break shafts', min: 0, max: 1.2, step: 0.02, get: () => sunBreak, set: (v) => { sunBreak = v; }, fmt: (v) => v.toFixed(2) },
-      { kind: 'range', id: 'mist', lbl: 'Gorge mist density', min: 0, max: 0.06, step: 0.002, get: () => mistDens, set: (v) => { mistDens = v; }, fmt: (v) => v.toFixed(3) },
-      { kind: 'range', id: 'flow', lbl: 'River flow speed', min: 0, max: 2.5, step: 0.1, get: () => riverFlow, set: (v) => { riverFlow = v; }, fmt: (v) => `${v.toFixed(1)}×` },
-    ] },
+    { id: 'optics', lbl: 'Optics', hint: 'Lens, sun, atmosphere and river flow.', items: opticsControls() },
     { id: 'sim', lbl: 'Sim', hint: 'Playback, frame stepping, the timeline, and the snake / prey actions.', items: [
       { kind: 'h', lbl: 'Playback', note: 'The menu holds the sim while it is open; Play / Pause sets what Resume goes back to. Frame steps and the timeline act at once.' },
       { kind: 'btns', buttons: [
@@ -957,7 +995,30 @@ function labTabs(): LabTab[] {
     ] },
   ];
 }
-menu = new Menu({
+if (EXPLORER) {
+  const panel = document.querySelector<HTMLElement>('#explorer-optics')!;
+  for (const control of opticsControls()) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    const output = document.createElement('output');
+    input.type = 'range';
+    input.id = 'explorer-' + control.id;
+    label.htmlFor = input.id;
+    input.setAttribute('aria-label', control.lbl);
+    input.min = String(control.min);
+    input.max = String(control.max);
+    input.step = String(control.step);
+    input.value = String(control.get());
+    output.value = control.fmt(control.get());
+    input.addEventListener('input', () => {
+      control.set(input.valueAsNumber);
+      output.value = control.fmt(control.get());
+    });
+    label.append(control.lbl, output, input);
+    panel.append(label);
+  }
+  document.querySelector<HTMLButtonElement>('[popovertarget="explorer-optics"]')!.disabled = false;
+} else menu = new Menu({
   root: ui, canvas, test: TEST,
   scenarios: SCENARIOS.map((s) => ({ id: s.id, lbl: s.lbl })),
   presets: PRESET_LIST.map(([id, c]) => ({ id, lbl: c.lbl })),
@@ -1012,9 +1073,9 @@ function setWalk(on: boolean, atSpawn = false) {
     ui.classList.add('walking');
     canvas.classList.add('walk');
     const hint = $('#walk-hint');
-    hint.classList.remove('fade');
+    hint?.classList.remove('fade');
     clearTimeout(walkHintT);
-    walkHintT = window.setTimeout(() => hint.classList.add('fade'), 6000);
+    walkHintT = window.setTimeout(() => hint?.classList.add('fade'), 6000);
   } else {
     walker.active = false;
     walker.clearKeys();
@@ -1052,19 +1113,26 @@ if (!TEST) { try { const q = localStorage.getItem(QUALITY_KEY) as Quality | null
 applyLighting('forest');
 // Warm-up: compile every scenario's programs (croc skin/head, Phenacodus coat + fur shells, splashes, their shadow
 // variants) and JIT its code paths once at load, so the first switch into a scenario no longer hitches (was 30-70 ms).
-for (const sc of (Q.has('nowarm') ? [] : ['prey_constriction', 'ambush_hunt', 'phenacodus_run', 'river_emergence']) as SerpentScenario[]) {
+for (const sc of (EXPLORER || Q.has('nowarm') ? [] : ['prey_constriction', 'ambush_hunt', 'phenacodus_run', 'river_emergence']) as SerpentScenario[]) {
   applyScenario(sc, true);
   for (let i = 0; i < 3; i++) stepSim(1 / 60, false);
   drawFrame(1 / 60);
 }
 applyScenario('bough_coil', true);
-if (Q.has('walk')) setWalk(true, true);
+if (explorer) {
+  setWalk(true, true);
+  walker.place(-6.2, 8.6, -0.32, -0.08);
+  setFreeRoam(true);
+  document.querySelector('#explorer-status')!.textContent = matchMedia('(pointer: coarse)').matches
+    ? 'Drag left to move · Drag right to look · Tap right to jump · Hold Dive underwater'
+    : 'WASD move · Drag to look · Shift run / swim faster · C crouch · Space jump · Hold Q to dive';
+} else if (Q.has('walk')) setWalk(true, true);
 
 let last = performance.now();
 function loop(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.min(EXPLORER ? 0.15 : 0.05, (now - last) / 1000);
   last = now;
-  if (!paused) stepSim(dt * simSpeed);
+  if (!paused) stepSim(Math.min(0.05, dt) * simSpeed);
   drawFrame(paused ? 1 / 60 : dt * simSpeed);
   menu?.tick(dt);
   menu?.updateHud(walker.active ? (roam.enabled ? 'On foot · free roam' : 'On foot') : (SCENARIOS.find((s) => s.id === serpent.scenario)?.lbl ?? serpent.scenario) + (paused ? ' · paused' : ''));
@@ -1108,7 +1176,7 @@ const labApi = {
   setLight(m: LightMode) { applyLighting(m); refreshUI(); drawFrame(1 / 60); },
   setSun(azDeg: number, brk?: number) { applySunAzimuth(azDeg); if (brk !== undefined) sunBreak = brk; drawFrame(1 / 60); },
   setWater(on: boolean) { waterOn = on; refreshUI(); drawFrame(1 / 60); },
-  /** gorge mist density (Lab tools > Optics slider; default 0.021) */
+  /** gorge mist density (Lab tools > Optics slider; default off) */
   setMist(dens: number) { mistDens = Math.max(0, dens); refreshUI(); drawFrame(1 / 60); },
   setGizmos(on: boolean) { showGizmos = on; gizmoGroup.visible = on; serpent.gizmos.visible = on; refreshUI(); drawFrame(1 / 60); },
   stampWake(x: number, z: number, r = 1.2, s = 0.85) { wake.stamp(x, z, r, s); },

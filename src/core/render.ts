@@ -135,7 +135,7 @@ export class Renderer {
       uInvProj: { value: new Matrix4() }, uCamWorld: { value: new Matrix4() }, uCamPos2: { value: new Vector3() },
       uPx: { value: new Vector2() }, uT: { value: 0 },
       uExposure: { value: 1.02 }, uLookPow: { value: 1.0 }, uLookSat: { value: 1.38 }, uSharp: { value: 0.65 },
-      uFogStart: { value: 7.5 }, uFogDens: { value: 0.021 },
+      uFogStart: { value: 7.5 }, uFogDens: { value: 0 },
       uFocusDist: { value: 5.5 }, uDofAmt: { value: 0.42 }, uLensWet: { value: 0 },
       uRays: { value: 0 }, uOverview: { value: 0 },
     };

@@ -123,11 +123,13 @@ export class Menu {
           <div class="pm-title"><b>Serpent Lab</b><span>Paleocene · Cerrejón</span></div>
           <button class="pm-item pm-resume" data-act="resume">Resume<kbd>Esc</kbd></button>
           ${SECTIONS.map((s) => `<button class="pm-item" data-sec="${s.id}">${s.lbl}<small>${s.hint}</small></button>`).join('')}
+          <button class="pm-item" data-act="explorer">Gorge Explorer<small>Third-person character mode ↗</small></button>
           <div class="pm-foot">P / Esc pause · arrows + Enter · gamepad Start</div>
         </nav>
         <section class="pm-pane" id="pm-pane"></section>
       </div>`;
     r.appendChild(this.el);
+    this.el.querySelector('[data-act=explorer]')!.addEventListener('click', () => location.assign('./explorer.html'));
     this.pane = this.el.querySelector('#pm-pane')!;
     this.el.querySelector('[data-act=resume]')!.addEventListener('click', () => this.hide());
     this.el.querySelectorAll<HTMLElement>('[data-sec]').forEach((b) => b.addEventListener('click', () => this.go(b.dataset.sec as Section, true)));

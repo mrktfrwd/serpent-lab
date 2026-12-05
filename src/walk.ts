@@ -26,6 +26,7 @@ import { fallsWalkable } from './water/falls_field';
 export interface WalkBody { /** creature capsules (world) to keep the walker out of */ caps: { a: Vector3; b: Vector3; r: number }[] }
 
 export interface WalkWorld {
+  travelScale?: number;
   gorge: GorgeArena;
   waterY: (x: number, z: number) => number;
   /** creature capsules, refreshed every frame by the owner */
@@ -76,6 +77,7 @@ export class Walker {
   swimming = false;
   private jumpQ = false;
   /** landing dip: a damped spring kicked by the impact (m, m/s) */
+  get landingCompression() { return Math.max(0, -this.dip); }
   private dip = 0;
   private dipV = 0;
   /** smoothed camera: eye height spring (m, m/s), view yaw / pitch (mouse-look smoothing), roll, run FOV kick */
@@ -105,6 +107,7 @@ export class Walker {
   private lastStep = 0;
   private wakeOdo = 0;
   private groundY = 0;
+  private bankAssist = 0;
   private readonly keys = new Set<string>();
   private readonly ray = new Ray();
   private solids: { x: number; z: number; r: number; y0: number; y1: number }[];
@@ -144,6 +147,7 @@ export class Walker {
     this.groundY = this.ground(this.feet.x, this.feet.z);
     this.feet.y = this.support(this.feet.x, this.feet.z);
     this.yaw = yaw; this.pitch = pitch;
+    this.bankAssist = 0;
     this.vel.set(0, 0, 0);
     this.vy = 0; this.air = false; this.dip = 0; this.dipV = 0; this.drive.set(0, 0, 0); this.grade = 0;
     this.viewYaw = yaw; this.viewPitch = pitch; this.roll = 0; this.fovKick = 0;
@@ -172,7 +176,7 @@ export class Walker {
     this.input.s = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     this.input.run = k.has('ShiftLeft') || k.has('ShiftRight');
     this.input.crouch = k.has('KeyC') || k.has('ControlLeft');
-    this.input.duck = k.has('KeyQ');
+    this.input.duck = k.has('KeyQ') || k.has('TouchDive');
     if (down && code === 'Space') this.jump();
   }
   /** queue a jump (taken on the next update if standing) */
@@ -239,6 +243,9 @@ export class Walker {
   private step(dt: number) {
     const wy0 = this.w.waterY(this.feet.x, this.feet.z), g0 = this.ground(this.feet.x, this.feet.z);
     this.depth = Math.max(0, wy0 - g0);
+    // Keep purchase for the last step out of the water. The far bank has a short
+    // 43° mud lip that continues a few centimetres above the waterline.
+    this.bankAssist = this.depth > 0.08 ? 1 : Math.max(0, this.bankAssist - dt * 0.55);
     // chest-deep and more you swim (stroke, slower, no crouch); past SWIM_SINK the body floats off the bed
     this.swimming = !this.air && wy0 - g0 > SWIM_DEPTH;
     this.crouch += ((this.input.crouch && !this.swimming ? 1 : 0) - this.crouch) * Math.min(1, dt * 8);
@@ -246,6 +253,7 @@ export class Walker {
     const wade = 1 - 0.5 * clamp(this.depth / MAX_WADE, 0, 1);
     let top = this.swimming ? (this.input.run ? SPEED_SWIM_FAST : SPEED_SWIM)
       : (this.input.crouch ? SPEED_CROUCH : this.input.run && this.depth < 0.25 ? SPEED_RUN : SPEED_WALK) * wade;
+    top *= this.w.travelScale ?? 1;
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);   // forward on the ground
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);    // right
     let mx = fx * this.input.f + rx * this.input.s, mz = fz * this.input.f + rz * this.input.s;
@@ -353,7 +361,7 @@ export class Walker {
     const rise = g1 - Math.max(this.feet.y, g0);
     const floating = g1 > this.ground(nx, nz) + 0.01;
     const slope = run > 1e-4 && !floating ? (this.w.gorge.heightAt(nx, nz) - this.w.gorge.heightAt(ox, oz)) / run : 0;
-    if (rise > STEP || slope > 0.85) {
+    if (rise > STEP || slope > 0.85 + 0.2 * this.bankAssist) {
       // slide along the obstacle: try the axis moves on their own
       const tryX = this.okMove(ox, oz, nx, oz), tryZ = this.okMove(ox, oz, ox, nz);
       if (tryX && Math.abs(dx) >= Math.abs(dz)) { nz = oz; } else if (tryZ) { nx = ox; } else if (tryX) { nz = oz; } else { nx = ox; nz = oz; }
@@ -369,7 +377,7 @@ export class Walker {
     if (run < 1e-5) return false;
     const floating = g1 > this.ground(nx, nz) + 0.01;
     const slope = floating ? 0 : (this.w.gorge.heightAt(nx, nz) - this.w.gorge.heightAt(ox, oz)) / run;
-    return g1 - Math.max(this.feet.y, g0) <= STEP && slope <= 0.85;
+    return g1 - Math.max(this.feet.y, g0) <= STEP && slope <= 0.85 + 0.2 * this.bankAssist;
   }
 
   /** Horizontal push-out of the body capsule from the gorge mesh, trunks and creatures. */

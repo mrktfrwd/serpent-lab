@@ -41,6 +41,8 @@ Built with **TypeScript + Three.js (`0.181`) + WebGL2 + Vite 7 + Blender 4.2** �
 | **Phenacodus Run** | Drink → alert → turn → gallop → return, with planted hooves, articulated limbs, ballistic suspension and shell fur |
 
 ### Walk Mode (street view, human scale)
+Open **Menu → Gorge Explorer** or visit `/explorer.html` for standalone third-person exploration. The colosseum character starts on the riverbank with wildlife roaming. Move with WASD, drag to look, hold Shift to run, hold C to crouch, and press Space to jump. The explorer wades in the shallows, treads water at rest, and swims when moving in deeper water. Hold Shift for a faster stroke or Q to dive, then release Q to surface. On touchscreens, drag on the left to move and on the right to look, tap the right side to jump, and hold Dive to submerge.
+
 Choose **Menu → Walk / Explore → Start walking**, press **V**, or open `http://localhost:5210/?walk` to enter the gorge at eye level. In **Walk / Explore**, choose a starting location or enable **Free roam** to see the animals move and react to each other.
 
 - **Click** to capture the mouse (or just drag) · **`WASD` / arrows** move · **`Shift`** run · **`Space`** jump · **`C`** crouch (creature eye level) · **`Q`** duck / dive · **Scroll** lens 20–75° · **`M`** sound · **`F`** strike · **`Esc`** open menu · **`V`** back to the orbit camera
