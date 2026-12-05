@@ -68,12 +68,20 @@ Open the pause menu with **Esc**, **P**, or the **Menu** button. The **backquote
 
 ## Running & Verification
 
+Open the local server at `http://localhost:5210/` for the animation lab or `http://localhost:5210/explorer.html` for Gorge Explorer. Both modes require WebGL2. Gorge mist starts at zero and can be adjusted in Optics.
+
 ```bash
+# Install the locked dependencies using Node 24.22 or newer in the 24.x line (supported by the Cloudflare CLI)
+npm ci
+
 # Development server (port 5210)
 npm run dev
 
 # Production build & typecheck
 npm run typecheck && npm run build
+
+# Package and validate the Cloudflare Workers static assets locally
+npm run cf:dry-run
 
 # The tools drive a preview on :4210 — start it first, stop it after
 npx vite preview --port 4210 --strictPort &
